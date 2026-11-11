@@ -85,6 +85,7 @@ extension MainWindowController {
         "delete": { w, _ in w.source.deleteSelection(nil) },
         "open": { w, _ in w.source.openSelection(nil) },
         "copypath": { w, _ in w.source.copyPath(nil) },
+        "properties": { w, _ in w.source.showProperties(nil) },
         "terminal": { w, _ in w.openTerminal(nil) },
         "terminalpane": { w, _ in w.toggleTerminal(nil) },
         "swap": { w, _ in w.swapListers(nil) },

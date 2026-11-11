@@ -292,7 +292,7 @@ enum ConfigStore {
 #
 # Built-ins:
 #   Copy  Move  CopyAs  MoveAs  Rename  MakeDir  Trash  Delete  Open  CopyPath
-#   Terminal  TerminalPane  Swap  SameDir  Refresh  ToggleHidden  Parent  Home
+#   Properties  Terminal  TerminalPane  Swap  SameDir  Refresh  ToggleHidden  Parent  Home
 #   Compare (colour both listers, select what's new/newer)  Sync (recursive, with preview)
 #   Connect [host:path | smb://host/share]  (no argument asks)  Eject
 #   Download  Evict  (cloud folders: download now / remove download)

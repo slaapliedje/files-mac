@@ -875,6 +875,11 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         }
     }
 
+    /// Size and details of the selection, or of this folder if nothing's selected.
+    @objc func showProperties(_ sender: Any?) {
+        PropertiesWindowController.open(items: selectedItems, folder: directory, insideArchive: archiveLocation != nil)
+    }
+
     @objc func copyPath(_ sender: Any?) {
         let paths = selectedURLs.isEmpty ? [Remote.display(directory)] : selectedURLs.map(Remote.display)
         NSPasteboard.general.clearContents()
@@ -1234,6 +1239,8 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             menu.addItem(.separator())
             add("Move to Trash", #selector(trashSelection(_:)))
         }
+        menu.addItem(.separator())
+        add("Properties…", #selector(showProperties(_:)))
         return menu
     }
 }

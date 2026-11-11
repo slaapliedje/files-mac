@@ -208,6 +208,22 @@ Not yet supported: Sync to or from a server (use Compare, then F5), Open With,
 and following the embedded terminal into a server. To use a different ssh,
 such as Homebrew's, set `MMGA_FILES_SSH` to its path.
 
+## Properties
+
+Right-click → **Properties…** (⌥Return) adds up the selection, or the current
+folder if nothing is selected. Totals update while it scans, and closing the
+window stops it. It shows the size, the space used on disk, how many files and
+folders there are, dates, permissions and owner, and free space on the volume.
+
+Like `du -x`, it counts hard links once, doesn't follow symlinks and stays on
+one volume. Hidden files always count. Anything it couldn't read is listed
+under "Not counted".
+
+In cloud folders the scan **never triggers a download**. Files that aren't
+downloaded count towards Size but not On disk. Folders that aren't downloaded
+can't be counted, because their contents aren't known yet, and the window says
+how many there were. Servers and archives show Size only.
+
 ## Embedded terminal
 
 F4 (or ⌃\`) toggles a terminal pane under the listers, running your login
@@ -244,6 +260,7 @@ Files. The exception is the key that toggles the pane.
 | ⌘N / ⌥⌘N | New dual-lister / single-lister window |
 | ⌘S, ⌥⌘1…9 | Save layout / load layout |
 | ⌘X / ⌘C / ⌘V | Cut / copy / paste files (interoperates with Finder) |
+| ⌥Return, right-click → Properties… | Size, contents, dates and permissions of the selection (or the folder, if nothing's selected) |
 | ⌥⌘C | Copy the full path(s) as text |
 | F9 / ⇧F9 | Compare SOURCE and DEST / open the Sync window |
 | ⌘K | Connect to a server: `smb://`, `afp://`, `nfs://` or SFTP |
