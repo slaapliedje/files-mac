@@ -1,0 +1,65 @@
+# File manager: design
+
+Modelled on **Directory Opus 5 Magellan**, with the Finder pain points fixed as
+baseline behaviour rather than options.
+
+## Core model (from Magellan)
+
+- **Listers.** Each lister is a directory view. A lister can be its own window or
+  one of two panes in a dual-lister window.
+- **SOURCE / DEST.** Every lister is SOURCE, DEST or OFF, shown in its title bar.
+  Clicking a lister makes it SOURCE, and the previous SOURCE becomes DEST.
+  Operations always mean "the selection in SOURCE, applied to DEST". Space or Tab
+  swaps the two.
+- **Button bank.** A docked grid of buttons: Copy, Move, Rename, Delete, MakeDir,
+  Archive, Compare, plus anything you define. Left-click and right-click can run
+  different commands, as in Opus.
+- **Commands.** Each button, hotkey or menu entry is a command line with
+  placeholders:
+  `{f}` selected paths (one run per file), `{F}` all selected paths in one run,
+  `{s}` source dir, `{d}` dest dir, `{o}` name without path, `{Rs:prompt}` ask the
+  user for a string.
+  Built-ins (`Copy`, `Move`, …) and shell commands use the same syntax.
+- **Filetypes.** Match by extension, UTI, or magic bytes / glob. Each filetype
+  has its own actions for double-click, middle-click and drop, plus a context
+  submenu.
+- **Plain-text config.** Buttons, hotkeys, filetypes and the toolbar live in
+  `~/.config/mmga-files/config.toml`. Changes apply live when you save. There's
+  no settings maze.
+
+## Finder fixes (non-negotiable defaults)
+
+| Problem | Fix |
+|---|---|
+| No real path bar | Breadcrumbs you can click or type into (paste a path, `~`, tab completion), and ⌘L to focus |
+| Cut/paste, Enter | ⌘X/⌘V moves files; Enter opens; F2 renames; Delete trashes; ⇧Delete deletes permanently after confirming |
+| Hidden files, `/` | One global hidden-files toggle (⌘H), `/` and `/usr` reachable like any other folder, and view settings are global rather than per folder |
+| Speed | `getattrlistbulk` directory reads, a lazily populated AppKit `NSTableView`, FSEvents live refresh, and no `.DS_Store` writing |
+| Terminal | F4 or a button opens your terminal at `{s}`, plus an optional embedded terminal pane (SwiftTerm) that follows the SOURCE lister |
+| Middle-click | Opens a folder in a new lister, and works alongside [primary-selection](../primary-selection/) |
+
+## Tech
+
+- Swift + **AppKit** (not SwiftUI). We need precise keyboard handling,
+  virtualized tables with 100k+ rows, and custom drag/drop.
+- File ops run in a queued background job manager with progress, cancel, and
+  "skip / overwrite / rename / apply to all" conflict prompts.
+- Trash goes through `FileManager.trashItem`, so Finder's Put Back still works.
+
+## Milestones
+
+1. **v0.1.** A single window with two listers, SOURCE/DEST, the path bar,
+   keyboard nav, hidden-files toggle, Enter/F2/Delete/⌘X/⌘V, and Copy/Move/
+   Delete/MakeDir with a progress queue.
+2. **v0.2.** The button bank, the config file and the command placeholder
+   engine. Terminal-here and the embedded terminal.
+3. **v0.3.** Filetypes and actions, multiple lister windows, saved layouts, and
+   quick filter/select-by-pattern.
+4. **Later.** Archive browsing as folders, SFTP listers, folder compare/sync,
+   and an optional "set as default folder handler".
+
+## Open questions
+
+- Lister display modes: Magellan had name and icon listers. Is name-mode
+  (detailed list) enough for v0.1?
+- Which Magellan behaviours do you rely on that aren't listed here?
