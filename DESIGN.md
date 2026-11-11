@@ -61,7 +61,12 @@ baseline behaviour rather than options.
 6. ✅ **v0.6.** SFTP listers over the system `ssh -s sftp` (your config, keys
    and agent), with uploads and downloads in the job queue and edit
    write-back.
-7. **Later.** Sync to and from servers, icon view, and an optional "set as
+7. ✅ **v0.7.** NAS and network: SMB/AFP/NFS mounting through NetFS, Bonjour
+   discovery, Volumes and Eject, cloud-folder download state (Synology Drive
+   and others), and permanent delete on shares (aware of `#recycle`).
+8. **Next.** Synology DSM API: browse and restore from the recycle bin, share
+   links, and server-side copy/move.
+9. **Later.** Sync to and from servers, icon view, and an optional "set as
    default folder handler".
 
 ## Decisions

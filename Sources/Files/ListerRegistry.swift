@@ -8,6 +8,7 @@ final class ListerRegistry {
     /// Most recently activated first.
     private var listers: [ListerViewController] = []
 
+    var all: [ListerViewController] { listers }
     var source: ListerViewController? { listers.first }
     var dest: ListerViewController? { listers.dropFirst().first }
 

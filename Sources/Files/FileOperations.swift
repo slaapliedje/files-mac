@@ -95,6 +95,8 @@ final class FileOperations {
 
         switch kind {
         case .trash, .delete:
+            var untrashable: [URL] = []
+            defer { if !untrashable.isEmpty { offerDelete(untrashable) } }
             for (index, url) in sources.enumerated() where !cancelled {
                 report("\(verb) \(url.lastPathComponent)", Double(index) / Double(sources.count), force: true)
                 do {
@@ -103,6 +105,8 @@ final class FileOperations {
                     } else {
                         try FileManager.default.removeItem(at: url)
                     }
+                } catch where kind == .trash && Self.isNetworkVolume(url) {
+                    untrashable.append(url)
                 } catch {
                     errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
                 }
@@ -242,6 +246,27 @@ final class FileOperations {
             }
         }
         showErrors(errors)
+    }
+
+    static func isNetworkVolume(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == false
+    }
+
+    /// Network shares have no Trash: offer to delete instead.
+    private func offerDelete(_ urls: [URL]) {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = urls.count == 1
+                ? "“\(urls[0].lastPathComponent)” can't be moved to the Trash. Delete it permanently?"
+                : "\(urls.count) items can't be moved to the Trash. Delete them permanently?"
+            alert.informativeText = Volumes.recycleBin(containing: urls[0]) != nil
+                ? "This share has a #recycle folder, so if the Synology recycle bin is on, a copy is kept there."
+                : "This share has no Trash, so this can't be undone."
+            alert.addButton(withTitle: "Delete")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn { self.enqueue(.delete, urls) }
+        }
     }
 
     func showErrors(_ errors: [String]) {

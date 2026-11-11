@@ -11,6 +11,8 @@ struct FileItem {
     let size: Int64?
     let modified: Date?
     let type: UTType?
+    /// Set in cloud folders (Synology Drive, iCloud Drive, …).
+    let cloud: CloudState?
 
     static let keys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey,
@@ -18,7 +20,9 @@ struct FileItem {
     ]
 
     init?(_ url: URL) {
-        guard var values = try? url.resourceValues(forKeys: Set(Self.keys)) else { return nil }
+        let inCloud = CloudState.applies(to: url)
+        guard var values = try? url.resourceValues(forKeys: Set(Self.keys + (inCloud ? CloudState.keys : []))) else { return nil }
+        cloud = inCloud ? CloudState(values) : nil
         self.url = url
         name = url.lastPathComponent
         isSymlink = values.isSymbolicLink ?? false
@@ -42,6 +46,7 @@ struct FileItem {
         size = entry.isDirectory ? nil : entry.size
         modified = entry.modified
         type = entry.isDirectory ? .folder : UTType(filenameExtension: url.pathExtension)
+        cloud = nil
     }
 
     /// A file on an SFTP server; `target` is what a symlink points at.
@@ -55,6 +60,7 @@ struct FileItem {
         size = isDirectory ? nil : resolved.size.map(Int64.init)
         modified = resolved.modified
         type = isDirectory ? .folder : UTType(filenameExtension: url.pathExtension)
+        cloud = nil
     }
 
     static func load(_ directory: URL, showHidden: Bool) throws -> [FileItem] {
@@ -75,7 +81,7 @@ struct FileItem {
                 .map { FileItem(archiveEntry: $0, in: directory) }
         }
         return try FileManager.default
-            .contentsOfDirectory(at: directory, includingPropertiesForKeys: keys,
+            .contentsOfDirectory(at: directory, includingPropertiesForKeys: keys + (CloudState.applies(to: directory) ? CloudState.keys : []),
                                  options: showHidden ? [] : [.skipsHiddenFiles])
             .compactMap(FileItem.init)
     }

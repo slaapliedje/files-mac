@@ -243,6 +243,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func go(toTyped text: String) {
         var path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if NetworkMounts.isShareURL(path), let url = URL(string: path) { return mountShare(url) }
         // Remote: "sftp://…", "host:path", or any non-file:// path typed in a remote lister.
         if !path.hasPrefix("file://") {
             if let (host, remotePath) = Remote.parse(path), !path.hasPrefix("/"), !path.hasPrefix("~"),
@@ -312,12 +313,39 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         }
     }
 
+    /// Mounts an smb://, afp:// or nfs:// share through macOS and opens it.
+    func mountShare(_ url: URL) {
+        showStatus("Connecting to \(url.host ?? url.absoluteString)…")
+        NetworkMounts.mount(url) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let folder?):
+                Remote.remember(url.absoluteString)
+                self.navigate(to: folder)
+            case .success(nil):
+                self.updateStatus()
+            case .failure(let error):
+                NSSound.beep()
+                self.showStatus("⚠︎ \(error.localizedDescription)")
+            }
+        }
+    }
+
     @objc func connectToServer(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Connect to Server"
-        alert.informativeText = "Anything ssh takes: a ~/.ssh/config alias, user@host, host:/path, or sftp://user@host:port/path. Keys, the agent and ProxyJump work as in a terminal."
+        alert.informativeText = """
+
+            smb://nas.local/share mounts a share through macOS (leave out the share to pick one).
+            For SFTP, anything ssh takes: a ~/.ssh/config alias, user@host:/path, or sftp://user@host:port/path.
+            The list has recent servers, servers on your network and your ssh config hosts.
+            """
+
         let field = NSComboBox(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
-        let choices = Remote.recentServers + Remote.configuredHosts().filter { !Remote.recentServers.contains($0) }
+        var choices = Remote.recentServers
+        for extra in NetworkBrowser.shared.servers + Remote.configuredHosts() where !choices.contains(extra) {
+            choices.append(extra)
+        }
         field.addItems(withObjectValues: choices)
         field.completes = true
         field.stringValue = choices.first ?? ""
@@ -328,6 +356,11 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let text = field.stringValue.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
+        if NetworkMounts.isShareURL(text), let url = URL(string: text) { return mountShare(url) }
+        // A bare name seen on the network only as an SMB server means SMB.
+        if !text.contains(":"), NetworkBrowser.shared.onlySMB(text), let url = URL(string: "smb://\(text.contains(".") ? text : text + ".local")") {
+            return mountShare(url)
+        }
         let target = text.hasPrefix("sftp://") || text.contains(":") ? text : text + ":"
         guard let (host, path) = Remote.parse(target) else { return NSSound.beep() }
         goRemote(host, path)
@@ -540,7 +573,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
                 ? NSFontManager.shared.convert(.systemFont(ofSize: size), toHaveTrait: .italicFontMask)
                 : .systemFont(ofSize: size)
             cell.textField?.textColor = Self.color(for: compareMarks[item.name])
-        case "size": text = item.size.map { Self.byteFormatter.string(fromByteCount: $0) } ?? "—"
+        case "size":
+            text = (item.cloud == .notDownloaded ? "☁︎ " : item.cloud == .downloading ? "↓ " : "")
+                + (item.size.map { Self.byteFormatter.string(fromByteCount: $0) } ?? "—")
+            cell.toolTip = item.cloud == .notDownloaded ? "In the cloud only; downloads when opened" : nil
         case "date": text = item.modified.map { Self.dateFormatter.string(from: $0) } ?? ""
         default: text = item.kind
         }
@@ -982,6 +1018,46 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         }
     }
 
+    // MARK: - Cloud files
+
+    @objc func downloadNow(_ sender: Any?) {
+        let targets = selectedItems.filter { $0.cloud == .notDownloaded }
+        guard !targets.isEmpty else { return NSSound.beep() }
+        for item in targets {
+            do { try FileManager.default.startDownloadingUbiquitousItem(at: item.url) } catch {
+                NSAlert(error: error).runModal()
+                break
+            }
+        }
+        showStatus("Downloading \(targets.count) item\(targets.count == 1 ? "" : "s")…")
+        refreshCloudSoon()
+    }
+
+    @objc func removeDownload(_ sender: Any?) {
+        let targets = selectedItems.filter { $0.cloud == .downloaded }
+        guard !targets.isEmpty else { return NSSound.beep() }
+        var problems: [String] = []
+        for item in targets {
+            do { try FileManager.default.evictUbiquitousItem(at: item.url) } catch {
+                problems.append("\(item.name): \(error.localizedDescription)")
+            }
+        }
+        if !problems.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "Some downloads couldn't be removed"
+            alert.informativeText = problems.prefix(10).joined(separator: "\n")
+            alert.runModal()
+        }
+        refreshCloudSoon()
+    }
+
+    /// Cloud providers change download state in the background; look again a few times.
+    private func refreshCloudSoon() {
+        for delay in [1.0, 3.0, 8.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.reload() }
+        }
+    }
+
     /// Runs `work` against the server off the main thread, then `then` (or
     /// shows the error and runs `failed`).
     private func remoteTask(_ host: RemoteHost, _ work: @escaping (SFTPConnection) throws -> Void,
@@ -1126,6 +1202,8 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             }
             if selected.count == 1, selected[0].isPackage { add("Show Package Contents", #selector(showPackageContents(_:))) }
             add("Quick Look", #selector(toggleQuickLook(_:)))
+            if selected.contains(where: { $0.cloud == .notDownloaded }) { add("Download Now", #selector(downloadNow(_:))) }
+            if selected.contains(where: { $0.cloud == .downloaded }) { add("Remove Download", #selector(removeDownload(_:))) }
             if let filetype = commonFiletype(selected), !filetype.actions.isEmpty {
                 menu.addItem(.separator())
                 let header = menu.addItem(withTitle: filetype.name, action: nil, keyEquivalent: "")

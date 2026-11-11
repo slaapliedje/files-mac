@@ -250,6 +250,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         alert.beginSheetModal(for: window!)
     }
 
+    @objc func ejectVolume(_ sender: Any?) {
+        guard let volume = Volumes.ejectableVolume(containing: source.directory) else {
+            NSSound.beep()
+            return readOnlyAlert("Nothing to eject", "SOURCE isn't on a removable disk or network share.")
+        }
+        Volumes.eject(volume) { [weak self] error in
+            if let error, let window = self?.window { NSAlert(error: error).beginSheetModal(for: window) }
+        }
+    }
+
     @objc func swapListers(_ sender: Any?) {
         guard let dest else { return NSSound.beep() }
         let (a, b) = (source.directory, dest.directory)

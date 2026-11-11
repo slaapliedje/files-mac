@@ -1,7 +1,7 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.6**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.7**.
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -143,6 +143,31 @@ interrupted sync never leaves a half-written file. Dates are preserved, so
 syncing again finds nothing to do. Sync asks first before trashing anything or
 replacing a newer file with an older one.
 
+## NAS, network shares and cloud folders
+
+**SMB, AFP and NFS shares.** Type `smb://nas.local/photo` into ⌘K or any path
+bar. Files mounts it through macOS, using the system login dialog and Keychain,
+then opens it. `smb://nas.local` on its own lets you pick a share, and a deeper
+path such as `smb://nas.local/photo/2024` opens that folder. If the share is
+already mounted, Files just goes there.
+
+**Discovery.** The ⌘K list includes servers advertised on your network. A
+Synology shows up as `smb://<name>.local`, or as `sftp://` if SSH is enabled in
+DSM. Typing just the NAS's name connects over SMB when that's all it offers.
+
+**Go → Volumes** lists mounted disks and shares. **Go → Eject** (⌘E) unmounts
+SOURCE's volume, moving any listers inside it out first.
+
+**Deleting on a share.** Network shares have no Trash, so F8 offers to delete
+permanently instead. If the share has a `#recycle` folder, the message says
+so, because Synology keeps a copy there when its recycle bin is enabled.
+
+**Cloud folders** (Synology Drive, iCloud Drive, Dropbox, …) are under
+**Go → Cloud Storage**. Files that are only in the cloud show ☁︎ in the Size
+column, and ↓ while they download. Right-click for **Download Now** or
+**Remove Download**, which frees the space but keeps the file in the cloud.
+Opening a cloud-only file downloads it first, as in Finder.
+
 ## SFTP listers
 
 **Go → Connect to Server…** (⌘K) opens a remote folder in the SOURCE lister.
@@ -221,7 +246,8 @@ Files. The exception is the key that toggles the pane.
 | ⌘X / ⌘C / ⌘V | Cut / copy / paste files (interoperates with Finder) |
 | ⌥⌘C | Copy the full path(s) as text |
 | F9 / ⇧F9 | Compare SOURCE and DEST / open the Sync window |
-| ⌘K | Connect to an SFTP server |
+| ⌘K | Connect to a server: `smb://`, `afp://`, `nfs://` or SFTP |
+| ⌘E | Eject SOURCE's volume |
 | ⌘U | Swap the two listers' folders |
 | ⌘= | Show SOURCE's folder in DEST |
 | ⇧⌘H / ⇧⌘/ | Home / root |

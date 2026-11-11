@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         Prefs.register()
         ArchiveCache.clear()
         RemoteCache.clear()
+        NetworkBrowser.shared.start()
         ConfigStore.start()
         NSApp.mainMenu = buildMenu()
         NotificationCenter.default.addObserver(forName: ConfigStore.changed, object: nil, queue: .main) { [weak self] _ in
@@ -123,7 +124,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private let layoutsMenu = NSMenu(title: "Layouts")
 
+    private let volumesMenu = NSMenu(title: "Volumes")
+    private let cloudMenu = NSMenu(title: "Cloud Storage")
+
+    @objc private func goToPlace(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL, let lister = ListerRegistry.shared.source else { return NSSound.beep() }
+        lister.navigate(to: url)
+    }
+
+    private func fillPlaces(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let places: [(String, URL, NSImage?)] = menu === volumesMenu
+            ? Volumes.list().map { ($0.name, $0.url, $0.icon) }
+            : CloudState.locations().map { ($0.name, $0.url, NSWorkspace.shared.icon(forFile: $0.url.path)) }
+        for (name, url, icon) in places {
+            let item = menu.addItem(withTitle: name, action: #selector(goToPlace(_:)), keyEquivalent: "")
+            item.representedObject = url
+            item.target = self
+            icon?.size = NSSize(width: 16, height: 16)
+            item.image = icon
+        }
+        if places.isEmpty { menu.addItem(withTitle: "None", action: nil, keyEquivalent: "").isEnabled = false }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === volumesMenu || menu === cloudMenu { return fillPlaces(menu) }
         guard menu === layoutsMenu else { return }
         menu.removeAllItems()
         menu.addItem(withTitle: "Save Layout…", action: #selector(saveLayout(_:)), keyEquivalent: "s").target = self
@@ -215,6 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return item
         }
         let sep = { NSMenuItem.separator() }
+        let placesItem = { [self] (title: String, menu: NSMenu) -> NSMenuItem in
+            menu.delegate = self
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = menu
+            return item
+        }
 
         submenu("Files", [
             item("About Files", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
@@ -274,7 +305,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("Root (/)", #selector(L.goRoot(_:)), "/", [.command, .shift]),
             item("Go to Folder…", #selector(L.editPath(_:)), "g", [.command, .shift]),
             sep(),
+            placesItem("Volumes", volumesMenu),
+            placesItem("Cloud Storage", cloudMenu),
             item("Connect to Server…", #selector(L.connectToServer(_:)), "k"),
+            item("Eject", #selector(W.ejectVolume(_:)), "e"),
         ])
         let commandsHolder = NSMenuItem()
         commandsHolder.submenu = commandsMenu

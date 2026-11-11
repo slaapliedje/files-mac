@@ -67,7 +67,11 @@ enum Remote {
     static var recentServers: [String] { UserDefaults.standard.stringArray(forKey: recentsKey) ?? [] }
 
     static func remember(_ host: RemoteHost) {
-        let entry = host.port.map { "sftp://\(host.destination):\($0)" } ?? host.destination
+        remember(host.port.map { "sftp://\(host.destination):\($0)" } ?? host.destination)
+    }
+
+    /// Anything the Connect dialog accepts, e.g. "smb://nas.local/photo".
+    static func remember(_ entry: String) {
         let list = [entry] + recentServers.filter { $0 != entry }
         UserDefaults.standard.set(Array(list.prefix(12)), forKey: recentsKey)
     }
