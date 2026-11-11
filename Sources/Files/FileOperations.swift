@@ -1,0 +1,270 @@
+import AppKit
+
+/// Runs copy/move/delete jobs one at a time on a background queue, with
+/// progress, cancellation and conflict prompts.
+final class FileOperations {
+    static let shared = FileOperations()
+    static let didFinish = Notification.Name("org.mmga.files.operationFinished")
+
+    enum Kind { case copy, move, trash, delete }
+
+    struct Status {
+        var title: String
+        var fraction: Double?
+        var queued: Int
+    }
+
+    /// Called on the main thread; nil means idle.
+    var onStatus: ((Status?) -> Void)?
+
+    private let queue = DispatchQueue(label: "org.mmga.files.operations")
+    private let lock = NSLock()
+    private var _cancelled = false
+    private var queued = 0
+
+    private var cancelled: Bool {
+        get { lock.withLock { _cancelled } }
+        set { lock.withLock { _cancelled = newValue } }
+    }
+
+    // Byte accounting for the job in progress (operations queue only).
+    private var totalBytes: Int64 = 0
+    private var finishedBytes: Int64 = 0
+    private var innerFinished: Int64 = 0
+    private var currentFileCopied: Int64 = 0
+    private var currentTitle = ""
+    private var lastReport = Date.distantPast
+    private var copyErrors: [String] = []
+
+    func enqueue(_ kind: Kind, _ sources: [URL], to destination: URL? = nil) {
+        guard !sources.isEmpty else { return }
+        queued += 1
+        queue.async { [self] in
+            cancelled = false
+            run(kind, sources, destination)
+            DispatchQueue.main.async { [self] in
+                queued -= 1
+                if queued == 0 { onStatus?(nil) }
+                NotificationCenter.default.post(name: Self.didFinish, object: nil)
+            }
+        }
+    }
+
+    func cancel() { cancelled = true }
+
+    // MARK: - Running
+
+    private func run(_ kind: Kind, _ sources: [URL], _ destination: URL?) {
+        var errors: [String] = []
+        let verb: String
+        switch kind {
+        case .copy: verb = "Copying"
+        case .move: verb = "Moving"
+        case .trash: verb = "Trashing"
+        case .delete: verb = "Deleting"
+        }
+
+        switch kind {
+        case .trash, .delete:
+            for (index, url) in sources.enumerated() where !cancelled {
+                report("\(verb) \(url.lastPathComponent)", Double(index) / Double(sources.count), force: true)
+                do {
+                    if kind == .trash {
+                        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                    } else {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                } catch {
+                    errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+
+        case .copy, .move:
+            guard let destination else { return }
+            report("Preparing…", nil, force: true)
+            let sizes = sources.map(Self.totalSize)
+            totalBytes = sizes.reduce(0, +)
+            finishedBytes = 0
+            var policy: ConflictChoice?
+
+            for (index, source) in sources.enumerated() {
+                if cancelled { break }
+                defer { finishedBytes += sizes[index] }
+                currentTitle = "\(verb) \(source.lastPathComponent) (\(index + 1) of \(sources.count))"
+                report(currentTitle, fraction, force: true)
+
+                var target = destination.appendingPathComponent(source.lastPathComponent)
+                if target.standardizedFileURL == source.standardizedFileURL {
+                    if kind == .move { continue }
+                    target = Self.uniqueURL(for: target, suffix: "copy")
+                } else if destination.standardizedFileURL.path.hasPrefix(source.standardizedFileURL.path + "/") {
+                    errors.append("\(source.lastPathComponent): can't \(kind == .move ? "move" : "copy") a folder into itself")
+                    continue
+                } else if Self.exists(target) {
+                    let choice = policy ?? askConflict(target)
+                    if choice.applyToAll { policy = choice }
+                    switch choice.action {
+                    case .skip: continue
+                    case .cancel: cancelled = true; continue
+                    case .keepBoth: target = Self.uniqueURL(for: target, suffix: nil)
+                    case .replace:
+                        do { try FileManager.default.removeItem(at: target) } catch {
+                            errors.append("\(target.lastPathComponent): \(error.localizedDescription)")
+                            continue
+                        }
+                    }
+                }
+
+                do {
+                    if kind == .move {
+                        if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 { continue }
+                        guard errno == EXDEV else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                    }
+                    copyErrors = []
+                    try copy(source, to: target)
+                    errors += copyErrors
+                    if kind == .move && copyErrors.isEmpty {
+                        try FileManager.default.removeItem(at: source)
+                    }
+                } catch {
+                    if cancelled { try? FileManager.default.removeItem(at: target) }
+                    if !cancelled || (error as? POSIXError)?.code != .ECANCELED {
+                        errors.append("\(source.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+
+        if !errors.isEmpty {
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                alert.messageText = "Some items couldn't be processed"
+                alert.informativeText = errors.prefix(20).joined(separator: "\n")
+                    + (errors.count > 20 ? "\n…and \(errors.count - 20) more" : "")
+                alert.runModal()
+            }
+        }
+    }
+
+    private var fraction: Double? {
+        guard totalBytes > 0 else { return nil }
+        return min(1, Double(finishedBytes + innerFinished + currentFileCopied) / Double(totalBytes))
+    }
+
+    private func report(_ title: String, _ fraction: Double?, force: Bool = false) {
+        let now = Date()
+        guard force || now.timeIntervalSince(lastReport) > 0.1 else { return }
+        lastReport = now
+        DispatchQueue.main.async { [self] in
+            onStatus?(Status(title: title, fraction: fraction, queued: max(0, queued - 1)))
+        }
+    }
+
+    // MARK: - copyfile
+
+    private static let copyCallback: copyfile_callback_t = { what, stage, state, src, _, ctx in
+        let ops = Unmanaged<FileOperations>.fromOpaque(ctx!).takeUnretainedValue()
+        return ops.copyProgress(what: what, stage: stage, state: state, src: src)
+    }
+
+    private func copyProgress(what: Int32, stage: Int32, state: copyfile_state_t?,
+                              src: UnsafePointer<CChar>?) -> Int32 {
+        if stage == COPYFILE_ERR {
+            let name = src.map { String(cString: $0) } ?? "?"
+            copyErrors.append("\((name as NSString).lastPathComponent): \(String(cString: strerror(errno)))")
+            return cancelled ? COPYFILE_QUIT : COPYFILE_SKIP
+        }
+        if what == COPYFILE_COPY_DATA && stage == COPYFILE_PROGRESS {
+            var copied: off_t = 0
+            copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &copied)
+            currentFileCopied = copied
+            report(currentTitle, fraction)
+        } else if what == COPYFILE_RECURSE_FILE && stage == COPYFILE_FINISH {
+            // Use the source size rather than bytes copied, so clones count too.
+            var entry: UnsafeMutablePointer<FTSENT>?
+            if copyfile_state_get(state, UInt32(COPYFILE_STATE_RECURSIVE_SRC_FTSENT), &entry) == 0,
+               let stat = entry?.pointee.fts_statp {
+                innerFinished += Int64(stat.pointee.st_size)
+            }
+            currentFileCopied = 0
+            report(currentTitle, fraction)
+        }
+        return cancelled ? COPYFILE_QUIT : COPYFILE_CONTINUE
+    }
+
+    private func copy(_ source: URL, to target: URL) throws {
+        innerFinished = 0
+        currentFileCopied = 0
+        defer { innerFinished = 0; currentFileCopied = 0 }
+        let state = copyfile_state_alloc()
+        defer { copyfile_state_free(state) }
+        copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB),
+                           unsafeBitCast(Self.copyCallback, to: UnsafeRawPointer.self))
+        copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX),
+                           Unmanaged.passUnretained(self).toOpaque())
+        let flags = copyfile_flags_t(COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_CLONE | COPYFILE_NOFOLLOW_SRC)
+        if copyfile(source.path, target.path, state, flags) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    // MARK: - Conflicts
+
+    struct ConflictChoice {
+        enum Action { case replace, keepBoth, skip, cancel }
+        let action: Action
+        let applyToAll: Bool
+    }
+
+    private func askConflict(_ target: URL) -> ConflictChoice {
+        DispatchQueue.main.sync {
+            let alert = NSAlert()
+            alert.messageText = "“\(target.lastPathComponent)” already exists in “\(target.deletingLastPathComponent().lastPathComponent)”."
+            alert.informativeText = "Replacing it will permanently delete the existing item."
+            for title in ["Replace", "Keep Both", "Skip", "Cancel"] { alert.addButton(withTitle: title) }
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = "Apply to all"
+            let response = alert.runModal()
+            let actions: [ConflictChoice.Action] = [.replace, .keepBoth, .skip, .cancel]
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            let action = actions.indices.contains(index) ? actions[index] : .cancel
+            return ConflictChoice(action: action, applyToAll: alert.suppressionButton?.state == .on)
+        }
+    }
+
+    // MARK: - Helpers
+
+    static func exists(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0
+    }
+
+    /// "name 2.ext", "name 3.ext", … or "name copy.ext", "name copy 2.ext", …
+    static func uniqueURL(for url: URL, suffix: String?) -> URL {
+        let directory = url.deletingLastPathComponent()
+        let ext = url.pathExtension
+        let base = url.deletingPathExtension().lastPathComponent
+        var n = suffix == nil ? 2 : 1
+        while true {
+            var name = base
+            if let suffix { name += " \(suffix)" }
+            if n > 1 { name += " \(n)" }
+            let candidate = directory.appendingPathComponent(ext.isEmpty ? name : "\(name).\(ext)")
+            if !exists(candidate) { return candidate }
+            n += 1
+        }
+    }
+
+    static func totalSize(_ url: URL) -> Int64 {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return 0 }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { return Int64(info.st_size) }
+        var total: Int64 = 0
+        let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey],
+                                                        options: [], errorHandler: { _, _ in true })
+        while let child = enumerator?.nextObject() as? URL {
+            total += Int64((try? child.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return total
+    }
+}

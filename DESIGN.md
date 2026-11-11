@@ -58,8 +58,6 @@ baseline behaviour rather than options.
 4. **Later.** Archive browsing as folders, SFTP listers, folder compare/sync,
    and an optional "set as default folder handler".
 
-## Open questions
+## Decisions
 
-- Lister display modes: Magellan had name and icon listers. Is name-mode
-  (detailed list) enough for v0.1?
-- Which Magellan behaviours do you rely on that aren't listed here?
+- v0.1 is list (name-mode) only. Icon listers can come later.
