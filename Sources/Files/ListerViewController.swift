@@ -41,7 +41,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     private let statusLabel = NSTextField(labelWithString: "")
     private let filterField = NSSearchField()
     /// Everything in the folder; `items` is this after the quick filter.
-    private var allItems: [FileItem] = []
+    private(set) var allItems: [FileItem] = []
+    /// Set by Compare; cleared whenever the folder reloads.
+    private var compareMarks: [String: FolderCompare.State] = [:]
+    private var compareSummary: String?
 
     private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
@@ -401,6 +404,8 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     private func apply(_ result: Result<[FileItem], Error>, selecting names: Set<String>, scrollToTop: Bool) {
+        compareMarks = [:]
+        compareSummary = nil
         switch result {
         case .success(let loaded):
             loadError = nil
@@ -434,6 +439,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         }
         if let freeSpace { parts.append("\(Self.byteFormatter.string(fromByteCount: freeSpace)) free") }
         if let readOnly { parts.append(readOnly) }
+        if let compareSummary { parts.append(compareSummary) }
         showStatus(parts.joined(separator: " · "))
     }
 
@@ -460,6 +466,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             cell.textField?.font = item.isSymlink
                 ? NSFontManager.shared.convert(.systemFont(ofSize: size), toHaveTrait: .italicFontMask)
                 : .systemFont(ofSize: size)
+            cell.textField?.textColor = Self.color(for: compareMarks[item.name])
         case "size": text = item.size.map { Self.byteFormatter.string(fromByteCount: $0) } ?? "—"
         case "date": text = item.modified.map { Self.dateFormatter.string(from: $0) } ?? ""
         default: text = item.kind
@@ -467,6 +474,33 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         cell.textField?.stringValue = text
         cell.alphaValue = FileClipboard.isCut(item.url) ? 0.45 : 1
         return cell
+    }
+
+    static func color(for state: FolderCompare.State?) -> NSColor {
+        switch state {
+        case nil: return .labelColor
+        case .onlyHere: return .systemGreen
+        case .newer: return .systemBlue
+        case .older: return .systemOrange
+        case .differs: return .systemRed
+        case .same: return .tertiaryLabelColor
+        }
+    }
+
+    /// Shows Compare results until the next reload, selecting `names`.
+    func showComparison(_ marks: [String: FolderCompare.State], selecting names: Set<String>) {
+        compareMarks = marks
+        let counts = Dictionary(grouping: marks.values) { $0 }.mapValues(\.count)
+        let labels: [(FolderCompare.State, String)] = [
+            (.onlyHere, "new"), (.newer, "newer"), (.older, "older"), (.differs, "different"), (.same, "same"),
+        ]
+        let parts = labels.compactMap { state, label in counts[state].map { "\($0) \(label)" } }
+        compareSummary = "Compared: " + (parts.isEmpty ? "nothing to compare" : parts.joined(separator: ", "))
+        table.reloadData()
+        let rows = IndexSet(items.indices.filter { names.contains(items[$0].name) })
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+        if let first = rows.first { table.scrollRowToVisible(first) }
+        updateStatus()
     }
 
     private func makeCell(_ id: NSUserInterfaceItemIdentifier, withIcon: Bool) -> NSTableCellView {

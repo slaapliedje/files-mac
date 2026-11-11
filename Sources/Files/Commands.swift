@@ -88,6 +88,8 @@ extension MainWindowController {
         "terminal": { w, _ in w.openTerminal(nil) },
         "terminalpane": { w, _ in w.toggleTerminal(nil) },
         "swap": { w, _ in w.swapListers(nil) },
+        "compare": { w, _ in w.compareListers(nil) },
+        "sync": { w, _ in w.openSync(nil) },
         "samedir": { w, _ in w.sameDirectoryInDest(nil) },
         "refresh": { w, _ in w.source.reload(); w.dest?.reload() },
         "togglehidden": { _, _ in Prefs.showHidden.toggle() },

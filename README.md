@@ -1,7 +1,7 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.4**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.5**.
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -106,6 +106,43 @@ still runs its filetype's `middle` command, which by default extracts into DEST.
 Dropping promised files (from Mail, Photos, browsers) into a lister now works
 too.
 
+## Compare and sync
+
+**Compare** (F9) checks SOURCE against DEST by name, size and date, and colours
+both listers until they next reload:
+
+| Colour | Meaning |
+|---|---|
+| green | only in this lister |
+| blue | newer here |
+| orange | older here |
+| red | different, but same date (or a file on one side, a folder on the other) |
+| grey | the same; folders count as the same only if everything inside matches |
+
+It also selects what's new or newer on each side. F5 then copies the difference
+across, and Tab followed by F5 copies the other way. Dates within 2 seconds count as equal, which
+covers FAT and SMB rounding.
+
+**Sync** (⇧F9, or right-click Compare) opens a window comparing the two folders
+recursively and listing what it would do:
+- **Update DEST**: copy new and newer items to DEST, and never delete anything.
+- **Mirror to DEST**: make DEST match SOURCE. Items only in DEST go to the
+  Trash.
+- **Two-way**: copy new items both ways, and the newer copy wins.
+
+Nothing happens until you press **Sync** (⌘Return). Before that you can change
+any row: select rows, then press → / ← to copy that way, ⌫ to trash the DEST
+copy, or Space to skip. You can also right-click. Same-date-but-different files
+and file-vs-folder clashes are flagged in red and skipped until you decide.
+Other options:
+- **Compare contents** reads equal-sized files byte by byte.
+- **Exclude** takes globs such as `.DS_Store; node_modules; *.o`.
+
+Each file is copied next to its target and then renamed over it, so an
+interrupted sync never leaves a half-written file. Dates are preserved, so
+syncing again finds nothing to do. Sync asks first before trashing anything or
+replacing a newer file with an older one.
+
 ## Embedded terminal
 
 F4 (or ⌃\`) toggles a terminal pane under the listers, running your login
@@ -143,6 +180,7 @@ Files. The exception is the key that toggles the pane.
 | ⌘S, ⌥⌘1…9 | Save layout / load layout |
 | ⌘X / ⌘C / ⌘V | Cut / copy / paste files (interoperates with Finder) |
 | ⌥⌘C | Copy the full path(s) as text |
+| F9 / ⇧F9 | Compare SOURCE and DEST / open the Sync window |
 | ⌘U | Swap the two listers' folders |
 | ⌘= | Show SOURCE's folder in DEST |
 | ⇧⌘H / ⇧⌘/ | Home / root |

@@ -56,8 +56,9 @@ baseline behaviour rather than options.
 3. ✅ **v0.3.** Filetypes and actions, multiple lister windows, saved layouts, and
    quick filter/select-by-pattern.
 4. ✅ **v0.4.** Archive browsing as folders (read-only, libarchive).
-5. **Later.** SFTP listers, folder compare/sync,
-   and an optional "set as default folder handler".
+5. ✅ **v0.5.** Compare (colour and select differences) and a recursive Sync
+   window (update / mirror / two-way) with an editable preview.
+6. **Later.** SFTP listers, and an optional "set as default folder handler".
 
 ## Decisions
 

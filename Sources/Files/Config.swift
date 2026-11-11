@@ -293,6 +293,7 @@ enum ConfigStore {
 # Built-ins:
 #   Copy  Move  CopyAs  MoveAs  Rename  MakeDir  Trash  Delete  Open  CopyPath
 #   Terminal  TerminalPane  Swap  SameDir  Refresh  ToggleHidden  Parent  Home
+#   Compare (colour both listers, select what's new/newer)  Sync (recursive, with preview)
 #   Go <path>  Select <glob;glob>  Deselect <glob>  SelectAll  SelectNone  Invert
 
 [general]
@@ -357,8 +358,10 @@ right = "Deselect {Rs:Deselect files matching:*}"
 key = "cmd+shift+s"
 
 [[button]]
-label = "Hidden"
-command = "ToggleHidden"
+label = "Compare"
+command = "Compare"
+right = "Sync"
+key = "F9"
 
 [[button]]
 label = "Size"
@@ -403,6 +406,10 @@ key = "shift+F4"
 [[hotkey]]
 command = "Invert"
 key = "cmd+i"
+
+[[hotkey]]
+command = "Sync"
+key = "shift+F9"
 
 # Filetypes decide what happens to matching files (folders are never matched).
 # The first matching filetype wins. Match on any of:

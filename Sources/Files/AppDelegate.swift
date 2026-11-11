@@ -259,6 +259,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("Edit Path", #selector(L.editPath(_:)), "l"),
             item("Filter", #selector(L.showFilter(_:)), "f"),
             item("Terminal Pane", #selector(W.toggleTerminal(_:)), "`", .control),
+            sep(),
+            item("Compare SOURCE and DEST", #selector(W.compareListers(_:))),
+            item("Sync SOURCE to DEST…", #selector(W.openSync(_:))),
         ])
         submenu("Go", [
             item("Back", #selector(L.goBack(_:)), "["),

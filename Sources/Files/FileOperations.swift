@@ -48,10 +48,25 @@ final class FileOperations {
     /// `name` renames the item on the way when there's a single source.
     func enqueue(_ kind: Kind, _ sources: [URL], to destination: URL? = nil, as name: String? = nil) {
         guard !sources.isEmpty else { return }
+        schedule { [self] in run(kind, sources, destination, name) }
+    }
+
+    /// One step of a sync: copy over whatever is at the target, or trash.
+    enum SyncStep {
+        case copy(URL, to: URL)
+        case trash(URL)
+    }
+
+    func enqueueSync(_ steps: [SyncStep]) {
+        guard !steps.isEmpty else { return }
+        schedule { [self] in runSync(steps) }
+    }
+
+    private func schedule(_ job: @escaping () -> Void) {
         queued += 1
         queue.async { [self] in
             cancelled = false
-            run(kind, sources, destination, name)
+            job()
             DispatchQueue.main.async { [self] in
                 queued -= 1
                 if queued == 0 { notify(nil) }
@@ -167,14 +182,73 @@ final class FileOperations {
             }
         }
 
-        if !errors.isEmpty {
-            DispatchQueue.main.async {
-                let alert = NSAlert()
-                alert.messageText = "Some items couldn't be processed"
-                alert.informativeText = errors.prefix(20).joined(separator: "\n")
-                    + (errors.count > 20 ? "\n…and \(errors.count - 20) more" : "")
-                alert.runModal()
+        showErrors(errors)
+    }
+
+    private func runSync(_ steps: [SyncStep]) {
+        var errors: [String] = []
+        report("Preparing…", nil, force: true)
+        let sizes = steps.map { step -> Int64 in
+            if case .copy(let source, _) = step { return Self.totalSize(source) }
+            return 0
+        }
+        totalBytes = sizes.reduce(0, +)
+        finishedBytes = 0
+
+        for (index, step) in steps.enumerated() where !cancelled {
+            defer { finishedBytes += sizes[index] }
+            switch step {
+            case .trash(let url):
+                report("Trashing \(url.lastPathComponent)", fraction, force: true)
+                do {
+                    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                } catch {
+                    errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+
+            case .copy(let source, let target):
+                currentTitle = "Syncing \(source.lastPathComponent) (\(index + 1) of \(steps.count))"
+                report(currentTitle, fraction, force: true)
+                // Copy next to the target, then rename over it, so an interrupted
+                // sync never leaves a half-written file in place of a good one.
+                let temp = target.deletingLastPathComponent()
+                    .appendingPathComponent(".\(target.lastPathComponent).files-sync-\(UUID().uuidString.prefix(8))")
+                do {
+                    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                            withIntermediateDirectories: true)
+                    copyErrors = []
+                    try copy(source, to: temp)
+                    guard copyErrors.isEmpty else {
+                        errors += copyErrors
+                        try? FileManager.default.removeItem(at: temp)
+                        continue
+                    }
+                    // Folders can't be renamed over; the old item goes to the Trash.
+                    if Self.isDirectory(target) || (Self.exists(target) && Self.isDirectory(temp)) {
+                        try FileManager.default.trashItem(at: target, resultingItemURL: nil)
+                    }
+                    if rename(temp.path, target.path) != 0 {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                } catch {
+                    try? FileManager.default.removeItem(at: temp)
+                    if !cancelled || (error as? POSIXError)?.code != .ECANCELED {
+                        errors.append("\(source.lastPathComponent): \(error.localizedDescription)")
+                    }
+                }
             }
+        }
+        showErrors(errors)
+    }
+
+    private func showErrors(_ errors: [String]) {
+        guard !errors.isEmpty else { return }
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = "Some items couldn't be processed"
+            alert.informativeText = errors.prefix(20).joined(separator: "\n")
+                + (errors.count > 20 ? "\n…and \(errors.count - 20) more" : "")
+            alert.runModal()
         }
     }
 
@@ -295,6 +369,12 @@ final class FileOperations {
     static func exists(_ url: URL) -> Bool {
         var info = stat()
         return lstat(url.path, &info) == 0
+    }
+
+    /// A real folder, not a symlink to one.
+    static func isDirectory(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
     }
 
     /// "name 2.ext", "name 3.ext", … or "name copy.ext", "name copy 2.ext", …

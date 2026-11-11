@@ -237,7 +237,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         FileOperations.shared.enqueue(kind, urls, to: dest.directory)
     }
 
-    private func readOnlyAlert(_ message: String, _ detail: String) {
+    func readOnlyAlert(_ message: String, _ detail: String) {
         NSSound.beep()
         let alert = NSAlert()
         alert.messageText = message
