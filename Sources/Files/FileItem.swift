@@ -44,7 +44,29 @@ struct FileItem {
         type = entry.isDirectory ? .folder : UTType(filenameExtension: url.pathExtension)
     }
 
+    /// A file on an SFTP server; `target` is what a symlink points at.
+    init(remoteName name: String, attributes: SFTPAttributes, target: SFTPAttributes?, in directory: URL) {
+        url = directory.appendingPathComponent(name)
+        self.name = name
+        isSymlink = attributes.isSymlink
+        let resolved = target ?? attributes
+        isDirectory = resolved.isDirectory
+        isPackage = false
+        size = isDirectory ? nil : resolved.size.map(Int64.init)
+        modified = resolved.modified
+        type = isDirectory ? .folder : UTType(filenameExtension: url.pathExtension)
+    }
+
     static func load(_ directory: URL, showHidden: Bool) throws -> [FileItem] {
+        if let (host, path) = Remote.split(directory) {
+            let connection = try SFTPPool.shared.connection(for: host)
+            return try connection.list(path)
+                .filter { showHidden || !$0.name.hasPrefix(".") }
+                .map { entry in
+                    let target = entry.attributes.isSymlink ? try? connection.stat(connection.join(path, entry.name)) : nil
+                    return FileItem(remoteName: entry.name, attributes: entry.attributes, target: target, in: directory)
+                }
+        }
         if let (archive, inner) = ArchiveSupport.split(directory) {
             let index = try ArchiveIndex.load(archive)
             guard let entries = index.children[inner] else { throw CocoaError(.fileNoSuchFile) }

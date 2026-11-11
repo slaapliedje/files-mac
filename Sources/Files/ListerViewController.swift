@@ -22,8 +22,14 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     private(set) var directory: URL
     /// Set while browsing inside an archive (read-only).
     private(set) var archiveLocation: (archive: URL, inner: String)?
-    /// A real folder for shells and terminals: the archive's folder when inside one.
-    var realDirectory: URL { archiveLocation?.archive.deletingLastPathComponent() ?? directory }
+    /// Set while browsing an SFTP server.
+    var remote: (host: RemoteHost, path: String)? { Remote.split(directory) }
+    /// A real folder for shells and terminals: the archive's folder when inside
+    /// one, and your home folder for remote listers.
+    var realDirectory: URL {
+        if remote != nil { return URL(fileURLWithPath: NSHomeDirectory()) }
+        return archiveLocation?.archive.deletingLastPathComponent() ?? directory
+    }
     private var previewURLs: [URL]?
     private(set) var items: [FileItem] = []
     private var backStack: [URL] = []
@@ -220,15 +226,15 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     // MARK: - Navigation
 
     func navigate(to url: URL, select name: String? = nil, recordHistory: Bool = true) {
-        let url = url.standardizedFileURL
-        if recordHistory, url.path != directory.path {
+        let url = url.isFileURL ? url.standardizedFileURL : url.standardized
+        if recordHistory, Remote.storable(url) != Remote.storable(directory) {
             backStack.append(directory)
             forwardStack.removeAll()
         }
         directory = url
         archiveLocation = ArchiveSupport.split(url)
         pathBar.url = url
-        watcher.watch(archiveLocation?.archive ?? url)
+        if url.isFileURL { watcher.watch(archiveLocation?.archive ?? url) } else { watcher.stop() }
         clearFilter()
         reload(selecting: name.map { [$0] } ?? [], scrollToTop: true)
         host?.listerDidNavigate(self)
@@ -237,6 +243,16 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func go(toTyped text: String) {
         var path = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Remote: "sftp://…", "host:path", or any non-file:// path typed in a remote lister.
+        if !path.hasPrefix("file://") {
+            if let (host, remotePath) = Remote.parse(path), !path.hasPrefix("/"), !path.hasPrefix("~"),
+               path.hasPrefix("sftp://") || !FileManager.default.fileExists(atPath: directory.appendingPathComponent(path).path) {
+                return goRemote(host, remotePath)
+            }
+            if let (host, current) = remote {
+                return goRemote(host, path.hasPrefix("/") || path.hasPrefix("~") ? path : (current as NSString).appendingPathComponent(path))
+            }
+        }
         if path.hasPrefix("file://"), let url = URL(string: path) { path = url.path }
         path = (path as NSString).expandingTildeInPath
         if !path.hasPrefix("/") { path = directory.appendingPathComponent(path).path }
@@ -263,6 +279,58 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         } else {
             navigate(to: url.deletingLastPathComponent(), select: url.lastPathComponent)
         }
+    }
+
+    /// Connects if needed, resolves `path` (empty and "~" mean the remote home)
+    /// and shows it, or shows its folder with it selected.
+    func goRemote(_ host: RemoteHost, _ path: String) {
+        var path = path
+        if path.isEmpty || path == "~" { path = "." } else if path.hasPrefix("~/") { path.removeFirst(2) }
+        showStatus("Connecting to \(host.destination)…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { () -> (String, Bool) in
+                let connection = try SFTPPool.shared.connection(for: host)
+                let resolved = try connection.realpath(path)
+                return (resolved, try connection.stat(resolved).isDirectory)
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                switch result {
+                case .success(let (resolved, isDirectory)):
+                    Remote.remember(host)
+                    let url = Remote.url(host, resolved)
+                    if isDirectory {
+                        self.navigate(to: url)
+                    } else {
+                        self.navigate(to: url.deletingLastPathComponent(), select: url.lastPathComponent)
+                    }
+                case .failure(let error):
+                    NSSound.beep()
+                    self.showStatus("⚠︎ \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    @objc func connectToServer(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Connect to Server"
+        alert.informativeText = "Anything ssh takes: a ~/.ssh/config alias, user@host, host:/path, or sftp://user@host:port/path. Keys, the agent and ProxyJump work as in a terminal."
+        let field = NSComboBox(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
+        let choices = Remote.recentServers + Remote.configuredHosts().filter { !Remote.recentServers.contains($0) }
+        field.addItems(withObjectValues: choices)
+        field.completes = true
+        field.stringValue = choices.first ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Connect")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        let target = text.hasPrefix("sftp://") || text.contains(":") ? text : text + ":"
+        guard let (host, path) = Remote.parse(target) else { return NSSound.beep() }
+        goRemote(host, path)
     }
 
     @objc func goUp(_ sender: Any?) {
@@ -302,19 +370,23 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     private func isBrowsableArchive(_ item: FileItem) -> Bool {
-        Config.current.archivesAsFolders && archiveLocation == nil && ArchiveSupport.isArchive(item.url)
+        Config.current.archivesAsFolders && directory.isFileURL && archiveLocation == nil && ArchiveSupport.isArchive(item.url)
     }
 
-    /// Hands real files to `body`, extracting archive entries to the cache first.
+    /// Hands real files to `body`, extracting archive entries or downloading
+    /// remote files to the cache first. Saved changes to downloaded files are
+    /// uploaded again (see `RemoteEdits`).
     func withRealURLs(_ urls: [URL], _ body: @escaping ([URL]) -> Void) {
-        guard archiveLocation != nil else { return body(urls) }
-        showStatus("Extracting…")
+        guard urls.contains(where: VirtualFiles.isVirtual) else { return body(urls) }
+        showStatus(urls.contains(where: Remote.isRemote) ? "Downloading…" : "Extracting…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result { try ArchiveCache.materialize(urls) }
+            let result = Result { try VirtualFiles.materialize(urls) }
             DispatchQueue.main.async {
                 self?.updateStatus()
                 switch result {
-                case .success(let real): body(real)
+                case .success(let real):
+                    RemoteEdits.shared.watch(real)
+                    body(real)
                 case .failure(let error): NSAlert(error: error).runModal()
                 }
             }
@@ -332,7 +404,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     /// Runs each file's filetype command (grouped, so {F} gets them all), or
     /// opens it with its default app when the filetype doesn't say.
     private func open(_ files: [FileItem], using command: KeyPath<Config.FileType, String?>) {
-        if archiveLocation != nil {
+        if archiveLocation != nil || remote != nil {
             return withRealURLs(files.map(\.url)) { [weak self] urls in
                 self?.open(urls.compactMap(FileItem.init), using: command)
             }
@@ -439,6 +511,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         }
         if let freeSpace { parts.append("\(Self.byteFormatter.string(fromByteCount: freeSpace)) free") }
         if let readOnly { parts.append(readOnly) }
+        if let (host, _) = remote { parts.append("sftp \(host.destination)") }
         if let compareSummary { parts.append(compareSummary) }
         showStatus(parts.joined(separator: " · "))
     }
@@ -563,8 +636,9 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         let item = items[row]
-        guard archiveLocation != nil else { return item.url as NSURL }
-        // Archive entries don't exist on disk yet: promise them, extract on drop.
+        guard archiveLocation != nil || remote != nil else { return item.url as NSURL }
+        // Archive entries and remote files aren't on disk yet: promise them,
+        // extract or download on drop.
         let type = item.isDirectory ? UTType.folder : (item.type ?? .data)
         let provider = NSFilePromiseProvider(fileType: type.identifier, delegate: self)
         provider.userInfo = item.url
@@ -579,7 +653,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
                              completionHandler: @escaping (Error?) -> Void) {
         do {
             guard let source = provider.userInfo as? URL else { throw CocoaError(.fileNoSuchFile) }
-            let real = try ArchiveCache.materialize([source])[0]
+            let real = try VirtualFiles.materialize([source])[0]
             try FileManager.default.copyItem(at: real, to: url)
             completionHandler(nil)
         } catch {
@@ -634,6 +708,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
         guard archiveLocation == nil else { return [] }
         if draggedURLs(info).isEmpty, !promises(info).isEmpty {
+            guard remote == nil else { return [] }
             if dropTarget(row: row, operation: operation) == directory { tableView.setDropRow(-1, dropOperation: .on) }
             return .copy
         }
@@ -643,9 +718,9 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         let target = dropTarget(row: row, operation: operation)
         if target == directory { tableView.setDropRow(-1, dropOperation: .on) }
         let urls = draggedURLs(info)
+        let place = { (url: URL) in Remote.storable(url.isFileURL ? url.standardizedFileURL : url.standardized) }
         let pointless = urls.allSatisfy {
-            $0.deletingLastPathComponent().standardizedFileURL.path == target.standardizedFileURL.path
-                || $0.standardizedFileURL == target.standardizedFileURL
+            place($0.deletingLastPathComponent()) == place(target) || place($0) == place(target)
         }
         guard !urls.isEmpty, !pointless else { return [] }
         return dragOperation(info, urls: urls, target: target)
@@ -710,6 +785,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     @objc func trashSelection(_ sender: Any?) {
         guard ensureWritable() else { return }
+        if remote != nil { return deleteSelection(sender) }
         FileOperations.shared.enqueue(.trash, selectedURLs)
     }
 
@@ -722,7 +798,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         alert.messageText = urls.count == 1
             ? "Permanently delete “\(urls[0].lastPathComponent)”?"
             : "Permanently delete \(urls.count) items?"
-        alert.informativeText = "This can't be undone."
+        alert.informativeText = remote == nil ? "This can't be undone." : "Files on a server can't go to the Trash. This can't be undone."
         alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -731,6 +807,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     @objc func cut(_ sender: Any?) {
         guard ensureWritable(), !selectedURLs.isEmpty else { return NSSound.beep() }
+        if remote != nil {
+            NSSound.beep()
+            return showStatus("Use F6 to move files off a server.")
+        }
         FileClipboard.put(selectedURLs, cut: true)
         table.enumerateAvailableRowViews { _, row in self.refreshCutState(row) }
     }
@@ -760,13 +840,14 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     @objc func copyPath(_ sender: Any?) {
-        let paths = selectedURLs.isEmpty ? [directory.path] : selectedURLs.map(\.path)
+        let paths = selectedURLs.isEmpty ? [Remote.display(directory)] : selectedURLs.map(Remote.display)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
     }
 
     @objc func revealInFinder(_ sender: Any?) {
         if let location = archiveLocation { return NSWorkspace.shared.activateFileViewerSelecting([location.archive]) }
+        guard remote == nil else { return NSSound.beep() }
         NSWorkspace.shared.activateFileViewerSelecting(selectedURLs.isEmpty ? [directory] : selectedURLs)
     }
 
@@ -779,6 +860,12 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func createFolder(_ name: String) {
         guard ensureWritable() else { return }
+        if let (host, path) = remote {
+            let first = name.components(separatedBy: "/")[0]
+            return remoteTask(host, { connection in
+                try connection.makeDirectories(name.hasPrefix("/") ? name : connection.join(path, name))
+            }, then: { [weak self] in self?.reload(selecting: [first]) })
+        }
         do {
             try FileManager.default.createDirectory(at: directory.appendingPathComponent(name),
                                                     withIntermediateDirectories: true)
@@ -872,6 +959,16 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             NSSound.beep()
             return
         }
+        if let (host, path) = remote {
+            return remoteTask(host, { connection in
+                let target = connection.join(path, newName)
+                if newName.lowercased() != item.name.lowercased(), try connection.lstatIfExists(target) != nil {
+                    throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target])
+                }
+                try connection.rename(connection.join(path, item.name), to: target)
+            }, then: { [weak self] in self?.reload(selecting: [newName]) },
+               failed: { field.stringValue = item.name })
+        }
         let target = directory.appendingPathComponent(newName)
         do {
             if FileOperations.exists(target) && newName.lowercased() != item.name.lowercased() {
@@ -882,6 +979,23 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         } catch {
             field.stringValue = item.name
             NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Runs `work` against the server off the main thread, then `then` (or
+    /// shows the error and runs `failed`).
+    private func remoteTask(_ host: RemoteHost, _ work: @escaping (SFTPConnection) throws -> Void,
+                            then: @escaping () -> Void, failed: @escaping () -> Void = {}) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try work(SFTPPool.shared.connection(for: host)) }
+            DispatchQueue.main.async {
+                switch result {
+                case .success: then()
+                case .failure(let error):
+                    failed()
+                    NSAlert(error: error).runModal()
+                }
+            }
         }
     }
 
@@ -902,7 +1016,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     /// Apps that can open every selected file, default app first.
     private func openWithMenu(for items: [FileItem]) -> NSMenu? {
         // Each lookup costs a LaunchServices query, so skip it for huge selections.
-        guard !items.isEmpty, items.count <= 50, !items.contains(where: \.isDirectory) else { return nil }
+        guard !items.isEmpty, items.count <= 50, !items.contains(where: \.isDirectory), remote == nil else { return nil }
         let workspace = NSWorkspace.shared
         var apps = workspace.urlsForApplications(toOpen: items[0].url)
         for item in items.dropFirst() {

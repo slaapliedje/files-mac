@@ -58,7 +58,11 @@ baseline behaviour rather than options.
 4. ✅ **v0.4.** Archive browsing as folders (read-only, libarchive).
 5. ✅ **v0.5.** Compare (colour and select differences) and a recursive Sync
    window (update / mirror / two-way) with an editable preview.
-6. **Later.** SFTP listers, and an optional "set as default folder handler".
+6. ✅ **v0.6.** SFTP listers over the system `ssh -s sftp` (your config, keys
+   and agent), with uploads and downloads in the job queue and edit
+   write-back.
+7. **Later.** Sync to and from servers, icon view, and an optional "set as
+   default folder handler".
 
 ## Decisions
 

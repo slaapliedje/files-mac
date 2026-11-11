@@ -54,13 +54,13 @@ enum Placeholders {
             for (match, token) in zip(matches, tokens) {
                 result += text.substring(with: NSRange(location: position, length: match.range.location - position))
                 switch token {
-                case "f": result += quote(file!.path)
+                case "f": result += quote(Remote.display(file!))
                 case "o": result += quote(file!.lastPathComponent)
-                case "F": result += selection.map { quote($0.path) }.joined(separator: " ")
+                case "F": result += selection.map { quote(Remote.display($0)) }.joined(separator: " ")
                 case "O": result += selection.map { quote($0.lastPathComponent) }.joined(separator: " ")
-                case "s": result += quote(source.path)
-                case "d": result += quote(dest!.path)
-                case "t": result += quote(target!.path)
+                case "s": result += quote(Remote.display(source))
+                case "d": result += quote(Remote.display(dest!))
+                case "t": result += quote(Remote.display(target!))
                 default: result += quote(answers[token] ?? "")
                 }
                 position = match.range.location + match.range.length
@@ -89,6 +89,7 @@ extension MainWindowController {
         "terminalpane": { w, _ in w.toggleTerminal(nil) },
         "swap": { w, _ in w.swapListers(nil) },
         "compare": { w, _ in w.compareListers(nil) },
+        "connect": { w, text in text.isEmpty ? w.source.connectToServer(nil) : w.source.go(toTyped: text) },
         "sync": { w, _ in w.openSync(nil) },
         "samedir": { w, _ in w.sameDirectoryInDest(nil) },
         "refresh": { w, _ in w.source.reload(); w.dest?.reload() },
@@ -118,9 +119,10 @@ extension MainWindowController {
             builtin(self, expanded.first ?? "")
             return
         }
-        // Inside an archive, commands get extracted copies of the selection.
-        if selection == nil, source.archiveLocation != nil, Placeholders.usesSelection(trimmed) {
-            source.withRealURLs(source.selectedURLs) { [weak self] urls in
+        // Archive entries and remote files reach commands as local copies.
+        let chosen = selection ?? source.selectedURLs
+        if Placeholders.usesSelection(trimmed), chosen.contains(where: VirtualFiles.isVirtual) {
+            source.withRealURLs(chosen) { [weak self] urls in
                 self?.run(command, mode: mode, selection: urls, target: target)
             }
             return
@@ -213,6 +215,15 @@ extension MainWindowController {
             reader.readabilityHandler = nil
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Opens an interactive ssh session in `path` in the external terminal.
+    func runSSHTerminal(_ host: RemoteHost, _ path: String) {
+        let remote = "cd -- \(shellQuote(path)) && exec \"$SHELL\" -l"
+        var command = "ssh -t"
+        if let port = host.port { command += " -p \(port)" }
+        command += " -- \(shellQuote(host.destination)) \(shellQuote(remote))"
+        runExternal(command, in: URL(fileURLWithPath: NSHomeDirectory()))
     }
 
     /// Runs `command` in a new window of the configured terminal app, leaving

@@ -56,12 +56,13 @@ final class PathBar: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     private func refresh() {
-        crumbs.pathItems = url.pathComponents.map { component in
+        let host = Remote.split(url)?.host
+        crumbs.pathItems = url.pathComponents.enumerated().map { index, component in
             let item = NSPathControlItem()
-            item.title = component
+            item.title = index == 0 && host != nil ? "\(host!.destination):/" : component
             return item
         }
-        field.stringValue = url.path
+        field.stringValue = Remote.display(url)
     }
 
     @objc private func crumbClicked() {
@@ -75,7 +76,7 @@ final class PathBar: NSView, NSTextFieldDelegate {
 
     @objc func beginEditing() {
         onBeginEditing?()
-        field.stringValue = url.path
+        field.stringValue = Remote.display(url)
         crumbs.isHidden = true
         field.isHidden = false
         window?.makeFirstResponder(field)
@@ -113,6 +114,7 @@ final class PathBar: NSView, NSTextFieldDelegate {
 
     /// Shell-style completion: extend to the longest common prefix.
     private func complete(_ textView: NSTextView) {
+        guard url.isFileURL else { return NSSound.beep() }
         let text = (textView.string as NSString).expandingTildeInPath
         let directory = text.hasSuffix("/") ? text : (text as NSString).deletingLastPathComponent
         let prefix = text.hasSuffix("/") ? "" : (text as NSString).lastPathComponent

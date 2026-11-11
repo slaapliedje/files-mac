@@ -294,6 +294,7 @@ enum ConfigStore {
 #   Copy  Move  CopyAs  MoveAs  Rename  MakeDir  Trash  Delete  Open  CopyPath
 #   Terminal  TerminalPane  Swap  SameDir  Refresh  ToggleHidden  Parent  Home
 #   Compare (colour both listers, select what's new/newer)  Sync (recursive, with preview)
+#   Connect [host:path]  (SFTP; no argument asks)
 #   Go <path>  Select <glob;glob>  Deselect <glob>  SelectAll  SelectNone  Invert
 
 [general]

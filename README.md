@@ -1,7 +1,7 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.5**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.6**.
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -143,6 +143,46 @@ interrupted sync never leaves a half-written file. Dates are preserved, so
 syncing again finds nothing to do. Sync asks first before trashing anything or
 replacing a newer file with an older one.
 
+## SFTP listers
+
+**Go → Connect to Server…** (⌘K) opens a remote folder in the SOURCE lister.
+The box suggests recent servers and the `Host` names in `~/.ssh/config`. You can
+also type a location into any path bar (⌘L):
+
+    myserver:                 home folder on a ~/.ssh/config alias
+    me@host:/var/log          scp style
+    sftp://me@host:2222/srv   a URL, for a port that isn't in your ssh config
+
+Files runs your own `/usr/bin/ssh` (`ssh -s sftp`, as sshfs does), so ssh
+config aliases, keys, the agent, ProxyJump, ControlMaster and known_hosts all
+work exactly as in a terminal. Passwords, passphrases, one-time codes and
+"unknown host key" questions come up as dialogs. One connection per server is
+shared by every lister and job, and it's reopened if it drops. Remote listers
+come back at launch like any other.
+
+In a remote lister:
+- **F5 / F6 and drag and drop** upload and download with progress and Cancel.
+  Copying between two remote listers goes through a local temporary folder, and
+  moving within one server is a rename. Paste (⌘V) uploads files copied
+  elsewhere.
+- **Return / double-click, Quick Look, ⌘C and commands** work on a downloaded
+  copy. **Saving that copy uploads it back.** That covers an editor opened with
+  Return, and F3 with `$EDITOR` in the terminal pane. The upload goes to a temp
+  name that's then renamed over the original. If the file changed on the server
+  since you opened it, you're asked before it's overwritten.
+- **F2, F7 and F8** rename, make folders and delete on the server. Remote files
+  can't go to the Trash, so F8 asks and then deletes permanently.
+- **Typed paths** (`/etc`, `../x`, `~/src`) resolve on the server. Use Go →
+  Home (⇧⌘H) or a `file://` URL to get back to the Mac.
+- **⇧F4** opens `ssh -t` in your terminal app, already `cd`'d to the folder.
+- **In commands**, `{s}` and `{d}` become `user@host:/path`, so something like
+  `rsync -av {F} {d}` works when DEST is remote. `{f}`/`{F}` are local copies.
+  ⌥⌘C copies paths in the same scp style.
+
+Not yet supported: Sync to or from a server (use Compare, then F5), Open With,
+and following the embedded terminal into a server. To use a different ssh,
+such as Homebrew's, set `MMGA_FILES_SSH` to its path.
+
 ## Embedded terminal
 
 F4 (or ⌃\`) toggles a terminal pane under the listers, running your login
@@ -181,6 +221,7 @@ Files. The exception is the key that toggles the pane.
 | ⌘X / ⌘C / ⌘V | Cut / copy / paste files (interoperates with Finder) |
 | ⌥⌘C | Copy the full path(s) as text |
 | F9 / ⇧F9 | Compare SOURCE and DEST / open the Sync window |
+| ⌘K | Connect to an SFTP server |
 | ⌘U | Swap the two listers' folders |
 | ⌘= | Show SOURCE's folder in DEST |
 | ⇧⌘H / ⇧⌘/ | Home / root |

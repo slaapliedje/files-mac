@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.register()
         ArchiveCache.clear()
+        RemoteCache.clear()
         ConfigStore.start()
         NSApp.mainMenu = buildMenu()
         NotificationCenter.default.addObserver(forName: ConfigStore.changed, object: nil, queue: .main) { [weak self] _ in
@@ -43,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func applicationWillTerminate(_ notification: Notification) {
         if !windows.isEmpty { Session.save(currentLayouts) }
+        SFTPPool.shared.closeAll()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -71,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private var currentDirectory: String {
-        ListerRegistry.shared.source?.directory.path ?? NSHomeDirectory()
+        ListerRegistry.shared.source.map { Remote.storable($0.directory) } ?? NSHomeDirectory()
     }
 
     private func openCascaded(_ paths: [String]) {
@@ -84,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     @objc func newDualWindow(_ sender: Any?) {
-        let dest = ListerRegistry.shared.dest?.directory.path ?? NSHomeDirectory()
+        let dest = ListerRegistry.shared.dest.map { Remote.storable($0.directory) } ?? NSHomeDirectory()
         openCascaded([currentDirectory, dest])
     }
 
@@ -271,6 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("Home", #selector(L.goHome(_:)), "h", [.command, .shift]),
             item("Root (/)", #selector(L.goRoot(_:)), "/", [.command, .shift]),
             item("Go to Folder…", #selector(L.editPath(_:)), "g", [.command, .shift]),
+            sep(),
+            item("Connect to Server…", #selector(L.connectToServer(_:)), "k"),
         ])
         let commandsHolder = NSMenuItem()
         commandsHolder.submenu = commandsMenu

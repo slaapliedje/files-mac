@@ -20,6 +20,7 @@ enum ArchiveSupport {
     /// Splits a path that runs through an archive into the archive file and
     /// the directory inside it ("" for the archive's root). Nil for real paths.
     static func split(_ url: URL) -> (archive: URL, inner: String)? {
+        guard url.isFileURL else { return nil }
         let components = url.standardizedFileURL.pathComponents
         var path = "/"
         for (index, component) in components.enumerated().dropFirst() {

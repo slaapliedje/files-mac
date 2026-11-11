@@ -9,6 +9,7 @@ extension MainWindowController {
         let (left, right) = (source.allItems, dest.allItems)
         let (leftDir, rightDir) = (source.directory, dest.directory)
         let deep = source.archiveLocation == nil && dest.archiveLocation == nil
+            && source.remote == nil && dest.remote == nil
         let includeHidden = Prefs.showHidden
         DispatchQueue.global(qos: .userInitiated).async { [weak source, weak dest] in
             let marks = FolderCompare.compareListings(left, right, deep: deep, includeHidden: includeHidden)
@@ -27,6 +28,9 @@ extension MainWindowController {
         guard let dest else { return NSSound.beep() }
         guard source.archiveLocation == nil, dest.archiveLocation == nil else {
             return readOnlyAlert("Can't sync an archive", "Archives are browsed read-only. Extract it first (F5).")
+        }
+        guard source.remote == nil, dest.remote == nil else {
+            return readOnlyAlert("Sync works on local folders for now", "Use Compare (F9) and F5 to copy differences to or from a server.")
         }
         SyncWindowController.open(left: source.directory, right: dest.directory)
     }

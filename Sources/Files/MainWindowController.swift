@@ -48,13 +48,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         } else {
             window.center()
         }
-        window.title = activeLister.directory.path
+        window.title = Remote.display(activeLister.directory)
         window.initialFirstResponder = activeLister.table
 
         FileOperations.shared.addStatusObserver { [weak self] status in self?.showJob(status) }
         bank.onRun = { [weak self] command, mode in self?.run(command, mode: mode) }
         terminalPane.onDirectoryChange = { [weak self] url in
-            guard let self, TerminalPane.realPath(self.activeLister.directory.path) != url.path else { return }
+            guard let self, self.activeLister.remote == nil,
+                  TerminalPane.realPath(self.activeLister.directory.path) != url.path else { return }
             self.activeLister.navigate(to: url)
         }
         terminalPane.onExit = { [weak self] in self?.hideTerminal() }
@@ -71,11 +72,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
     var layout: WindowLayout {
         WindowLayout(frame: window.map { NSStringFromRect($0.frame) },
-                     paths: listers.map(\.directory.path),
+                     paths: listers.map { Remote.storable($0.directory) },
                      terminal: !terminalPane.isHidden)
     }
 
     private static func existingDirectory(_ path: String) -> URL {
+        if path.hasPrefix("sftp://"), let url = URL(string: path), Remote.split(url) != nil { return url }
         var url = URL(fileURLWithPath: path)
         if let (archive, inner) = ArchiveSupport.split(url), (try? ArchiveIndex.load(archive))?.isDirectory(inner) == true {
             return url
@@ -147,14 +149,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         ListerRegistry.shared.activate(lister)
         guard lister !== activeLister else { return }
         activeLister = lister
-        window?.title = lister.directory.path
-        if !terminalPane.isHidden { terminalPane.follow(lister.realDirectory) }
+        window?.title = Remote.display(lister.directory)
+        if !terminalPane.isHidden, lister.remote == nil { terminalPane.follow(lister.realDirectory) }
     }
 
     func listerDidNavigate(_ lister: ListerViewController) {
         guard lister === activeLister else { return }
-        window?.title = lister.directory.path
-        if !terminalPane.isHidden { terminalPane.follow(lister.realDirectory) }
+        window?.title = Remote.display(lister.directory)
+        if !terminalPane.isHidden, lister.remote == nil { terminalPane.follow(lister.realDirectory) }
     }
 
     func otherLister(of lister: ListerViewController) -> ListerViewController? {
@@ -193,7 +195,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             outerSplit.setPosition(height - min(260, height * 0.4), ofDividerAt: 0)
         }
         if terminalPane.isRunning {
-            terminalPane.follow(activeLister.realDirectory)
+            if activeLister.remote == nil { terminalPane.follow(activeLister.realDirectory) }
         } else {
             terminalPane.start(in: activeLister.realDirectory)
         }
@@ -229,6 +231,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             return readOnlyAlert("Can't copy into an archive", "Archives are browsed read-only.")
         }
         if source.archiveLocation != nil {
+            if dest.remote != nil {
+                return readOnlyAlert("Can't copy from an archive to a server", "Extract to a local folder first.")
+            }
             guard kind == .copy else {
                 return readOnlyAlert("Can't move out of an archive", "Archives are read-only. Use Copy (F5) to extract.")
             }
@@ -260,6 +265,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     @objc func openTerminal(_ sender: Any?) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        if let (host, path) = source.remote {
+            return runSSHTerminal(host, path)
+        }
         process.arguments = ["-a", Config.current.terminalApp, source.directory.path]
         do {
             try process.run()

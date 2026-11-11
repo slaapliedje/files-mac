@@ -1,5 +1,7 @@
 import AppKit
 
+Askpass.runIfRequested()
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

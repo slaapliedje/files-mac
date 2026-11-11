@@ -31,17 +31,17 @@ final class FileOperations {
     private var _cancelled = false
     private var queued = 0
 
-    private var cancelled: Bool {
+    var cancelled: Bool {
         get { lock.withLock { _cancelled } }
         set { lock.withLock { _cancelled = newValue } }
     }
 
     // Byte accounting for the job in progress (operations queue only).
-    private var totalBytes: Int64 = 0
-    private var finishedBytes: Int64 = 0
-    private var innerFinished: Int64 = 0
-    private var currentFileCopied: Int64 = 0
-    private var currentTitle = ""
+    var totalBytes: Int64 = 0
+    var finishedBytes: Int64 = 0
+    var innerFinished: Int64 = 0
+    var currentFileCopied: Int64 = 0
+    var currentTitle = ""
     private var lastReport = Date.distantPast
     private var copyErrors: [String] = []
 
@@ -62,7 +62,7 @@ final class FileOperations {
         schedule { [self] in runSync(steps) }
     }
 
-    private func schedule(_ job: @escaping () -> Void) {
+    func schedule(_ job: @escaping () -> Void) {
         queued += 1
         queue.async { [self] in
             cancelled = false
@@ -80,6 +80,9 @@ final class FileOperations {
     // MARK: - Running
 
     private func run(_ kind: Kind, _ sources: [URL], _ destination: URL?, _ name: String?) {
+        if kind != .extract, sources.contains(where: Remote.isRemote) || destination.map(Remote.isRemote) == true {
+            return runRemote(kind, sources, destination, name)
+        }
         var errors: [String] = []
         let verb: String
         switch kind {
@@ -241,7 +244,7 @@ final class FileOperations {
         showErrors(errors)
     }
 
-    private func showErrors(_ errors: [String]) {
+    func showErrors(_ errors: [String]) {
         guard !errors.isEmpty else { return }
         DispatchQueue.main.async {
             let alert = NSAlert()
@@ -252,12 +255,12 @@ final class FileOperations {
         }
     }
 
-    private var fraction: Double? {
+    var fraction: Double? {
         guard totalBytes > 0 else { return nil }
         return min(1, Double(finishedBytes + innerFinished + currentFileCopied) / Double(totalBytes))
     }
 
-    private func report(_ title: String, _ fraction: Double?, force: Bool = false) {
+    func report(_ title: String, _ fraction: Double?, force: Bool = false) {
         let now = Date()
         guard force || now.timeIntervalSince(lastReport) > 0.1 else { return }
         lastReport = now
@@ -298,7 +301,7 @@ final class FileOperations {
         return cancelled ? COPYFILE_QUIT : COPYFILE_CONTINUE
     }
 
-    private func copy(_ source: URL, to target: URL) throws {
+    func copy(_ source: URL, to target: URL) throws {
         innerFinished = 0
         currentFileCopied = 0
         defer { innerFinished = 0; currentFileCopied = 0 }
@@ -319,8 +322,10 @@ final class FileOperations {
     /// The URL to write to when `target` may already exist: asks (or applies
     /// "apply to all"), clears the way for Replace, renames for Keep Both.
     /// Nil means skip this item.
-    private func resolveConflict(_ target: URL, policy: inout ConflictChoice?, errors: inout [String]) -> URL? {
-        guard Self.exists(target) else { return target }
+    func resolveConflict(_ target: URL, policy: inout ConflictChoice?, errors: inout [String],
+                         exists: (URL) -> Bool = FileOperations.exists,
+                         remove: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }) -> URL? {
+        guard exists(target) else { return target }
         let choice = policy ?? askConflict(target)
         if choice.applyToAll { policy = choice }
         switch choice.action {
@@ -330,10 +335,10 @@ final class FileOperations {
             cancelled = true
             return nil
         case .keepBoth:
-            return Self.uniqueURL(for: target, suffix: nil)
+            return Self.uniqueURL(for: target, suffix: nil, exists: exists)
         case .replace:
             do {
-                try FileManager.default.removeItem(at: target)
+                try remove(target)
                 return target
             } catch {
                 errors.append("\(target.lastPathComponent): \(error.localizedDescription)")
@@ -378,7 +383,7 @@ final class FileOperations {
     }
 
     /// "name 2.ext", "name 3.ext", … or "name copy.ext", "name copy 2.ext", …
-    static func uniqueURL(for url: URL, suffix: String?) -> URL {
+    static func uniqueURL(for url: URL, suffix: String?, exists: (URL) -> Bool = FileOperations.exists) -> URL {
         let directory = url.deletingLastPathComponent()
         let ext = url.pathExtension
         let base = url.deletingPathExtension().lastPathComponent
