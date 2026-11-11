@@ -36,12 +36,13 @@ final class FileOperations {
     private var lastReport = Date.distantPast
     private var copyErrors: [String] = []
 
-    func enqueue(_ kind: Kind, _ sources: [URL], to destination: URL? = nil) {
+    /// `name` renames the item on the way when there's a single source.
+    func enqueue(_ kind: Kind, _ sources: [URL], to destination: URL? = nil, as name: String? = nil) {
         guard !sources.isEmpty else { return }
         queued += 1
         queue.async { [self] in
             cancelled = false
-            run(kind, sources, destination)
+            run(kind, sources, destination, name)
             DispatchQueue.main.async { [self] in
                 queued -= 1
                 if queued == 0 { onStatus?(nil) }
@@ -54,7 +55,7 @@ final class FileOperations {
 
     // MARK: - Running
 
-    private func run(_ kind: Kind, _ sources: [URL], _ destination: URL?) {
+    private func run(_ kind: Kind, _ sources: [URL], _ destination: URL?, _ name: String?) {
         var errors: [String] = []
         let verb: String
         switch kind {
@@ -93,7 +94,7 @@ final class FileOperations {
                 currentTitle = "\(verb) \(source.lastPathComponent) (\(index + 1) of \(sources.count))"
                 report(currentTitle, fraction, force: true)
 
-                var target = destination.appendingPathComponent(source.lastPathComponent)
+                var target = destination.appendingPathComponent(sources.count == 1 ? name ?? source.lastPathComponent : source.lastPathComponent)
                 if target.standardizedFileURL == source.standardizedFileURL {
                     if kind == .move { continue }
                     target = Self.uniqueURL(for: target, suffix: "copy")

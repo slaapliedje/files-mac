@@ -8,10 +8,8 @@ enum Prefs {
     static func register() {
         defaults.register(defaults: [
             "showHidden": false,
-            "foldersFirst": true,
             "sortKey": "name",
             "sortAscending": true,
-            "terminalApp": "Terminal",
         ])
     }
 
@@ -25,7 +23,7 @@ enum Prefs {
         set { set(newValue, "showHidden") }
     }
 
-    static var foldersFirst: Bool { defaults.bool(forKey: "foldersFirst") }
+    static var foldersFirst: Bool { Config.current.foldersFirst }
 
     static var sort: (key: String, ascending: Bool) {
         get { (defaults.string(forKey: "sortKey") ?? "name", defaults.bool(forKey: "sortAscending")) }
@@ -34,9 +32,6 @@ enum Prefs {
             set(newValue.ascending, "sortAscending")
         }
     }
-
-    /// Name or path passed to `open -a`, e.g. "Ghostty", "iTerm", "kitty".
-    static var terminalApp: String { defaults.string(forKey: "terminalApp") ?? "Terminal" }
 
     static func lastPath(_ side: String) -> String? { defaults.string(forKey: "path.\(side)") }
     static func setLastPath(_ path: String, _ side: String) { defaults.set(path, forKey: "path.\(side)") }

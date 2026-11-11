@@ -1,7 +1,7 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.1**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.2**.
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -17,6 +17,43 @@ The window holds two listers. Whichever one you last clicked or tabbed into is
 **SOURCE** (blue badge) and the other is **DEST** (orange badge). Commands act on
 the SOURCE selection, and F5/F6 copy or move it into DEST.
 
+## Configuration
+
+Buttons, hotkeys and general settings live in
+**`~/.config/mmga-files/config.toml`**. The file is written with commented
+defaults on first launch, and saving it applies the changes immediately
+(Commands → Edit Config…, ⌘,). If the file has a mistake, Files reports the line
+and keeps the previous settings.
+
+```toml
+[[button]]
+label = "Edit"
+command = "${EDITOR:-vi} {F}"   # shell command; paths get quoted for you
+run = "terminal"                # background | output | terminal | external
+key = "F3"
+right = "code {F}"              # right-click command
+```
+
+Placeholders: `{f}` each selected path (runs once per file), `{F}` all selected
+paths, `{o}`/`{O}` the same as names only, `{s}` SOURCE folder, `{d}` DEST folder,
+`{Rs:Prompt:default}` ask for a value. Built-ins like `Copy`, `Move`, `Select *.jpg`
+and `Go ~/src` are listed at the top of the config file. Shell commands run in
+`$SHELL -l -c` from the SOURCE folder, so your Homebrew `PATH` applies.
+
+Every button and hotkey also shows up in the **Commands** menu, which is how
+their keys work anywhere in the window.
+
+## Embedded terminal
+
+F4 (or ⌃\`) toggles a terminal pane under the listers, running your login
+shell. While the shell is sitting at its prompt:
+- changing folder in the SOURCE lister types a `cd` for you, and
+- a `cd` typed in the shell moves the SOURCE lister.
+
+Turn this off with `terminal_follows = false`. When the terminal has focus,
+F-keys and ⌃-combos go to the program running in it (mc, htop and so on), not to
+Files. The exception is the key that toggles the pane.
+
 ## Keys
 
 | Key | Action |
@@ -28,11 +65,15 @@ the SOURCE selection, and F5/F6 copy or move it into DEST.
 | ⌘L, ⇧⌘G | Edit the path (`~`, relative paths, Tab completion, Esc cancels) |
 | ⌘H, ⇧⌘. | Show/hide hidden files, everywhere |
 | F2 | Rename inline (Esc cancels) |
-| F4 | Open a terminal here (`defaults write org.mmga.Files terminalApp Ghostty`) |
-| F5 / F6 | Copy / move SOURCE selection → DEST |
+| F3 | Edit selected files with `$EDITOR` in the terminal pane |
+| F4, ⌃\` | Toggle the embedded terminal |
+| ⇧F4 | Open the external terminal here (`[general] terminal` in the config) |
+| F5 / F6 | Copy / move SOURCE selection → DEST (right-click the button for Copy As / Move As) |
 | F7, ⇧⌘N | New folder |
 | F8, ⌦, ⌘⌫ | Move to Trash (Finder's Put Back still works) |
 | ⇧F8, ⇧⌦ | Delete permanently (asks first) |
+| ⇧⌘S | Select by glob (`*.jpg; *.png`); right-click the button to deselect |
+| ⌘I | Invert selection |
 | ⌘X / ⌘C / ⌘V | Cut / copy / paste files (interoperates with Finder) |
 | ⌥⌘C | Copy the full path(s) as text |
 | ⌘U | Swap the two listers' folders |
@@ -41,7 +82,8 @@ the SOURCE selection, and F5/F6 copy or move it into DEST.
 | Middle-click a folder | Open it in DEST |
 | Type a name | Jump to that file (type-select) |
 
-F-keys need macOS's *"Use F1, F2, etc. keys as standard function keys"* setting
+Keys in the F-key and ⌘U/⌘=/⇧⌘S/⌘I rows come from the default config, so you
+can rebind them. F-keys need macOS's *"Use F1, F2, etc. keys as standard function keys"* setting
 (Keyboard → Keyboard Shortcuts → Function Keys), or hold fn.
 
 ## Notes

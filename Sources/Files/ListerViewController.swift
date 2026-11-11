@@ -4,6 +4,7 @@ protocol ListerHost: AnyObject {
     func listerDidBecomeActive(_ lister: ListerViewController)
     func otherLister(of lister: ListerViewController) -> ListerViewController
     func switchLister(from lister: ListerViewController)
+    func listerDidNavigate(_ lister: ListerViewController)
 }
 
 /// One directory view: role badge, navigation, path bar, file table, status line.
@@ -205,8 +206,8 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         pathBar.url = url
         watcher.watch(url)
         Prefs.setLastPath(url.path, side)
-        if role == .source { view.window?.title = url.path }
         reload(selecting: name.map { [$0] } ?? [], scrollToTop: true)
+        host?.listerDidNavigate(self)
     }
 
     func go(toTyped text: String) {
@@ -564,6 +565,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     @objc func newFolder(_ sender: Any?) {
         guard let name = prompt("New Folder", message: "Name for the new folder in \(directory.lastPathComponent):",
                                 defaultValue: "New Folder") else { return }
+        createFolder(name)
+    }
+
+    func createFolder(_ name: String) {
         do {
             try FileManager.default.createDirectory(at: directory.appendingPathComponent(name),
                                                     withIntermediateDirectories: true)
@@ -571,6 +576,26 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         } catch {
             NSAlert(error: error).runModal()
         }
+    }
+
+    /// Selects (or deselects) names matching any of the `;`-separated globs.
+    func select(matching globs: String, select: Bool) {
+        let patterns = globs.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !patterns.isEmpty else { return }
+        let rows = IndexSet(items.indices.filter { row in
+            patterns.contains { fnmatch($0, items[row].name, FNM_CASEFOLD) == 0 }
+        })
+        if select {
+            table.selectRowIndexes(rows, byExtendingSelection: true)
+            if let first = rows.first { table.scrollRowToVisible(first) }
+        } else {
+            rows.forEach { table.deselectRow($0) }
+        }
+    }
+
+    func invertSelection() {
+        let all = IndexSet(items.indices)
+        table.selectRowIndexes(all.subtracting(table.selectedRowIndexes), byExtendingSelection: false)
     }
 
     func prompt(_ title: String, message: String, defaultValue: String) -> String? {

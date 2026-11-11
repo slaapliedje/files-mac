@@ -35,7 +35,7 @@ baseline behaviour rather than options.
 | Cut/paste, Enter | ⌘X/⌘V moves files; Enter opens; F2 renames; Delete trashes; ⇧Delete deletes permanently after confirming |
 | Hidden files, `/` | One global hidden-files toggle (⌘H), `/` and `/usr` reachable like any other folder, and view settings are global rather than per folder |
 | Speed | `getattrlistbulk` directory reads, a lazily populated AppKit `NSTableView`, FSEvents live refresh, and no `.DS_Store` writing |
-| Terminal | F4 or a button opens your terminal at `{s}`, plus an optional embedded terminal pane (SwiftTerm) that follows the SOURCE lister |
+| Terminal | F4 toggles an embedded terminal pane (SwiftTerm) that follows the SOURCE lister and vice versa; ⇧F4 opens your terminal app at `{s}` |
 | Middle-click | Opens a folder in a new lister, and works alongside [primary-selection](../primary-selection/) |
 
 ## Tech
@@ -48,10 +48,10 @@ baseline behaviour rather than options.
 
 ## Milestones
 
-1. **v0.1.** A single window with two listers, SOURCE/DEST, the path bar,
+1. ✅ **v0.1.** A single window with two listers, SOURCE/DEST, the path bar,
    keyboard nav, hidden-files toggle, Enter/F2/Delete/⌘X/⌘V, and Copy/Move/
    Delete/MakeDir with a progress queue.
-2. **v0.2.** The button bank, the config file and the command placeholder
+2. ✅ **v0.2.** The button bank, the config file and the command placeholder
    engine. Terminal-here and the embedded terminal.
 3. **v0.3.** Filetypes and actions, multiple lister windows, saved layouts, and
    quick filter/select-by-pattern.
