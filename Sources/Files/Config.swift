@@ -26,6 +26,7 @@ struct Config {
     var terminalApp = "Terminal"
     var foldersFirst = true
     var terminalFollows = true
+    var archivesAsFolders = true
     var bankColumns = 8
     var buttons: [Command] = []
     var hotkeys: [Command] = []
@@ -70,6 +71,7 @@ struct Config {
         terminalApp = general["terminal"] as? String ?? terminalApp
         foldersFirst = general["folders_first"] as? Bool ?? foldersFirst
         terminalFollows = general["terminal_follows"] as? Bool ?? terminalFollows
+        archivesAsFolders = general["archives_as_folders"] as? Bool ?? archivesAsFolders
         bankColumns = max(1, (root["bank"] as? [String: Any])?["columns"] as? Int ?? bankColumns)
         buttons = try Self.commands(root["button"], table: "button")
         hotkeys = try Self.commands(root["hotkey"], table: "hotkey")
@@ -297,6 +299,7 @@ enum ConfigStore {
 terminal = "Terminal"     # app for the Terminal command: "Ghostty", "iTerm", "kitty", ...
 folders_first = true
 terminal_follows = true   # embedded terminal and SOURCE lister follow each other's cd
+archives_as_folders = true  # Return/double-click goes into zip, tar, 7z, iso, ... (read-only)
 
 [bank]
 columns = 8

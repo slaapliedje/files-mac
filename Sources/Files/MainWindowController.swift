@@ -77,6 +77,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
     private static func existingDirectory(_ path: String) -> URL {
         var url = URL(fileURLWithPath: path)
+        if let (archive, inner) = ArchiveSupport.split(url), (try? ArchiveIndex.load(archive))?.isDirectory(inner) == true {
+            return url
+        }
         var isDirectory: ObjCBool = false
         while !(FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue) {
             guard url.path != "/" else { return URL(fileURLWithPath: NSHomeDirectory()) }
@@ -145,13 +148,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         guard lister !== activeLister else { return }
         activeLister = lister
         window?.title = lister.directory.path
-        if !terminalPane.isHidden { terminalPane.follow(lister.directory) }
+        if !terminalPane.isHidden { terminalPane.follow(lister.realDirectory) }
     }
 
     func listerDidNavigate(_ lister: ListerViewController) {
         guard lister === activeLister else { return }
         window?.title = lister.directory.path
-        if !terminalPane.isHidden { terminalPane.follow(lister.directory) }
+        if !terminalPane.isHidden { terminalPane.follow(lister.realDirectory) }
     }
 
     func otherLister(of lister: ListerViewController) -> ListerViewController? {
@@ -190,9 +193,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
             outerSplit.setPosition(height - min(260, height * 0.4), ofDividerAt: 0)
         }
         if terminalPane.isRunning {
-            terminalPane.follow(activeLister.directory)
+            terminalPane.follow(activeLister.realDirectory)
         } else {
-            terminalPane.start(in: activeLister.directory)
+            terminalPane.start(in: activeLister.realDirectory)
         }
         if focus { window?.makeFirstResponder(terminalPane.terminal) }
     }
@@ -222,7 +225,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     private func transfer(_ kind: FileOperations.Kind) {
         let urls = source.selectedURLs
         guard !urls.isEmpty, let dest else { return NSSound.beep() }
+        if dest.archiveLocation != nil {
+            return readOnlyAlert("Can't copy into an archive", "Archives are browsed read-only.")
+        }
+        if source.archiveLocation != nil {
+            guard kind == .copy else {
+                return readOnlyAlert("Can't move out of an archive", "Archives are read-only. Use Copy (F5) to extract.")
+            }
+            return FileOperations.shared.enqueue(.extract, urls, to: dest.directory)
+        }
         FileOperations.shared.enqueue(kind, urls, to: dest.directory)
+    }
+
+    private func readOnlyAlert(_ message: String, _ detail: String) {
+        NSSound.beep()
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.beginSheetModal(for: window!)
     }
 
     @objc func swapListers(_ sender: Any?) {

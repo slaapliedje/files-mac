@@ -1,7 +1,7 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.3**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.4**.
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -78,6 +78,33 @@ The first matching filetype wins. Each can set:
 
 The context menu also has **Open With** (every app that can open the
 selection) and **Quick Look**.
+
+## Archives as folders
+
+Return or double-click on an archive goes inside it, as if it were a folder. The
+path bar shows a path like `~/Downloads/src.tar.gz/src/lib`, and you can type or
+paste paths of that form too. Supported formats are zip/jar/cbz, tar with gzip,
+bzip2, xz, zstd or lzma, 7z, rar/cbr, iso, xar/pkg, cpio, cab, deb/rpm/ar, and
+LHA/LZH.
+
+Archives are **read-only**:
+- **Copying out:** F5, Copy As and drag-out extract, with progress, Cancel and the
+  usual conflict prompts.
+- **Using entries:** Open, Quick Look, Open With, ⌘C and shell commands work on
+  extracted copies in `~/Library/Caches/org.mmga.Files`. That cache is cleared at
+  launch, and edits to those copies are *not* written back into the archive.
+- **Writing:** move, rename, delete, new folder and paste inside an archive are
+  refused with a message.
+
+Extraction is hardened. Entries with `..` or absolute paths can't escape the
+destination, and a symlink inside the archive can't be used to write outside
+it. Encrypted entries aren't supported yet.
+
+Turn this off with `archives_as_folders = false`. Middle-click on an archive
+still runs its filetype's `middle` command, which by default extracts into DEST.
+
+Dropping promised files (from Mail, Photos, browsers) into a lister now works
+too.
 
 ## Embedded terminal
 

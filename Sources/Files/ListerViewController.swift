@@ -1,5 +1,6 @@
 import AppKit
 import Quartz
+import UniformTypeIdentifiers
 
 protocol ListerHost: AnyObject {
     func listerDidBecomeActive(_ lister: ListerViewController)
@@ -10,7 +11,8 @@ protocol ListerHost: AnyObject {
 }
 
 /// One directory view: role badge, navigation, path bar, file table, status line.
-final class ListerViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+final class ListerViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate,
+                                  NSFilePromiseProviderDelegate {
     enum Role { case source, dest, off }
 
     weak var host: ListerHost?
@@ -18,6 +20,11 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     var role: Role = .off { didSet { updateBadge() } }
 
     private(set) var directory: URL
+    /// Set while browsing inside an archive (read-only).
+    private(set) var archiveLocation: (archive: URL, inner: String)?
+    /// A real folder for shells and terminals: the archive's folder when inside one.
+    var realDirectory: URL { archiveLocation?.archive.deletingLastPathComponent() ?? directory }
+    private var previewURLs: [URL]?
     private(set) var items: [FileItem] = []
     private var backStack: [URL] = []
     private var forwardStack: [URL] = []
@@ -160,7 +167,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(doubleClicked)
-        table.registerForDraggedTypes([.fileURL])
+        table.registerForDraggedTypes([.fileURL] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
         table.setDraggingSourceOperationMask([.copy, .move, .link], forLocal: false)
         table.setDraggingSourceOperationMask([.copy, .move], forLocal: true)
 
@@ -216,8 +223,9 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             forwardStack.removeAll()
         }
         directory = url
+        archiveLocation = ArchiveSupport.split(url)
         pathBar.url = url
-        watcher.watch(url)
+        watcher.watch(archiveLocation?.archive ?? url)
         clearFilter()
         reload(selecting: name.map { [$0] } ?? [], scrollToTop: true)
         host?.listerDidNavigate(self)
@@ -230,6 +238,17 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         path = (path as NSString).expandingTildeInPath
         if !path.hasPrefix("/") { path = directory.appendingPathComponent(path).path }
         let url = URL(fileURLWithPath: path).standardizedFileURL
+        if let (archive, inner) = ArchiveSupport.split(url), let index = try? ArchiveIndex.load(archive) {
+            if index.isDirectory(inner) {
+                navigate(to: url)
+            } else if index.entry(at: inner) != nil {
+                navigate(to: url.deletingLastPathComponent(), select: url.lastPathComponent)
+            } else {
+                NSSound.beep()
+                showStatus("Not in \(archive.lastPathComponent): \(inner)")
+            }
+            return
+        }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             NSSound.beep()
@@ -272,16 +291,49 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     @objc func openSelection(_ sender: Any? = nil) {
         let selected = selectedItems
-        if selected.count == 1, selected[0].isDirectory {
+        if selected.count == 1, selected[0].isDirectory || isBrowsableArchive(selected[0]) {
             navigate(to: selected[0].url)
             return
         }
         open(selected.filter { !$0.isDirectory }, using: \.open)
     }
 
+    private func isBrowsableArchive(_ item: FileItem) -> Bool {
+        Config.current.archivesAsFolders && archiveLocation == nil && ArchiveSupport.isArchive(item.url)
+    }
+
+    /// Hands real files to `body`, extracting archive entries to the cache first.
+    func withRealURLs(_ urls: [URL], _ body: @escaping ([URL]) -> Void) {
+        guard archiveLocation != nil else { return body(urls) }
+        showStatus("Extracting…")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = Result { try ArchiveCache.materialize(urls) }
+            DispatchQueue.main.async {
+                self?.updateStatus()
+                switch result {
+                case .success(let real): body(real)
+                case .failure(let error): NSAlert(error: error).runModal()
+                }
+            }
+        }
+    }
+
+    /// Archives are read-only; says so and returns false when inside one.
+    private func ensureWritable() -> Bool {
+        guard let location = archiveLocation else { return true }
+        NSSound.beep()
+        showStatus("\(location.archive.lastPathComponent) is read-only. Copy files out with F5.")
+        return false
+    }
+
     /// Runs each file's filetype command (grouped, so {F} gets them all), or
     /// opens it with its default app when the filetype doesn't say.
     private func open(_ files: [FileItem], using command: KeyPath<Config.FileType, String?>) {
+        if archiveLocation != nil {
+            return withRealURLs(files.map(\.url)) { [weak self] urls in
+                self?.open(urls.compactMap(FileItem.init), using: command)
+            }
+        }
         var groups: [(Config.FileType, String, [URL])] = []
         for item in files {
             guard let filetype = Config.current.filetype(for: item.url, type: item.type),
@@ -373,6 +425,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     private func updateStatus() {
         if let loadError { return showStatus("⚠︎ \(loadError)") }
+        let readOnly = archiveLocation.map { "read-only archive \($0.archive.lastPathComponent)" }
         let selected = selectedItems
         var parts = [items.count == allItems.count ? "\(items.count) items" : "\(items.count) of \(allItems.count) items"]
         if !selected.isEmpty {
@@ -380,6 +433,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             parts.append("\(selected.count) selected (\(Self.byteFormatter.string(fromByteCount: bytes)))")
         }
         if let freeSpace { parts.append("\(Self.byteFormatter.string(fromByteCount: freeSpace)) free") }
+        if let readOnly { parts.append(readOnly) }
         showStatus(parts.joined(separator: " · "))
     }
 
@@ -460,7 +514,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         updateStatus()
         if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible,
            panel.dataSource === self {
-            panel.reloadData()
+            withRealURLs(selectedURLs) { [weak self] urls in
+                self?.previewURLs = urls
+                panel.reloadData()
+            }
         }
     }
 
@@ -471,7 +528,42 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     // MARK: - Drag and drop
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        items[row].url as NSURL
+        let item = items[row]
+        guard archiveLocation != nil else { return item.url as NSURL }
+        // Archive entries don't exist on disk yet: promise them, extract on drop.
+        let type = item.isDirectory ? UTType.folder : (item.type ?? .data)
+        let provider = NSFilePromiseProvider(fileType: type.identifier, delegate: self)
+        provider.userInfo = item.url
+        return provider
+    }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        (provider.userInfo as? URL)?.lastPathComponent ?? "Untitled"
+    }
+
+    func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
+                             completionHandler: @escaping (Error?) -> Void) {
+        do {
+            guard let source = provider.userInfo as? URL else { throw CocoaError(.fileNoSuchFile) }
+            let real = try ArchiveCache.materialize([source])[0]
+            try FileManager.default.copyItem(at: real, to: url)
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+
+    private static let promiseQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue { Self.promiseQueue }
+
+    private func promises(_ info: NSDraggingInfo) -> [NSFilePromiseReceiver] {
+        info.draggingPasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil)
+            as? [NSFilePromiseReceiver] ?? []
     }
 
     private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> URL {
@@ -506,6 +598,11 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard archiveLocation == nil else { return [] }
+        if draggedURLs(info).isEmpty, !promises(info).isEmpty {
+            if dropTarget(row: row, operation: operation) == directory { tableView.setDropRow(-1, dropOperation: .on) }
+            return .copy
+        }
         if dropCommand(row: row, operation: operation) != nil {
             return draggedURLs(info).contains(items[row].url) ? [] : .generic
         }
@@ -523,6 +620,17 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
         let urls = draggedURLs(info)
+        if urls.isEmpty {
+            let receivers = promises(info)
+            guard !receivers.isEmpty else { return false }
+            let target = dropTarget(row: row, operation: dropOperation)
+            for receiver in receivers {
+                receiver.receivePromisedFiles(atDestination: target, options: [:], operationQueue: Self.promiseQueue) { _, error in
+                    if let error { DispatchQueue.main.async { NSAlert(error: error).runModal() } }
+                }
+            }
+            return true
+        }
         if let (filetype, command) = dropCommand(row: row, operation: dropOperation) {
             host?.runCommand(command, mode: filetype.run, selection: urls, target: items[row].url)
             return true
@@ -567,10 +675,12 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     // MARK: - File commands
 
     @objc func trashSelection(_ sender: Any?) {
+        guard ensureWritable() else { return }
         FileOperations.shared.enqueue(.trash, selectedURLs)
     }
 
     @objc func deleteSelection(_ sender: Any?) {
+        guard ensureWritable() else { return }
         let urls = selectedURLs
         guard !urls.isEmpty else { return }
         let alert = NSAlert()
@@ -586,15 +696,17 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     @objc func cut(_ sender: Any?) {
-        guard !selectedURLs.isEmpty else { return NSSound.beep() }
+        guard ensureWritable(), !selectedURLs.isEmpty else { return NSSound.beep() }
         FileClipboard.put(selectedURLs, cut: true)
         table.enumerateAvailableRowViews { _, row in self.refreshCutState(row) }
     }
 
     @objc func copy(_ sender: Any?) {
         guard !selectedURLs.isEmpty else { return NSSound.beep() }
-        FileClipboard.put(selectedURLs, cut: false)
-        table.enumerateAvailableRowViews { _, row in self.refreshCutState(row) }
+        withRealURLs(selectedURLs) { [weak self] urls in
+            FileClipboard.put(urls, cut: false)
+            self?.table.enumerateAvailableRowViews { _, row in self?.refreshCutState(row) }
+        }
     }
 
     private func refreshCutState(_ row: Int) {
@@ -604,6 +716,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     @objc func paste(_ sender: Any?) {
+        guard ensureWritable() else { return }
         guard let (urls, cut) = FileClipboard.contents() else { return NSSound.beep() }
         FileOperations.shared.enqueue(cut ? .move : .copy, urls, to: directory)
         if cut {
@@ -619,16 +732,19 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     @objc func revealInFinder(_ sender: Any?) {
+        if let location = archiveLocation { return NSWorkspace.shared.activateFileViewerSelecting([location.archive]) }
         NSWorkspace.shared.activateFileViewerSelecting(selectedURLs.isEmpty ? [directory] : selectedURLs)
     }
 
     @objc func newFolder(_ sender: Any?) {
+        guard ensureWritable() else { return }
         guard let name = prompt("New Folder", message: "Name for the new folder in \(directory.lastPathComponent):",
                                 defaultValue: "New Folder") else { return }
         createFolder(name)
     }
 
     func createFolder(_ name: String) {
+        guard ensureWritable() else { return }
         do {
             try FileManager.default.createDirectory(at: directory.appendingPathComponent(name),
                                                     withIntermediateDirectories: true)
@@ -676,6 +792,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     // MARK: - Inline rename
 
     @objc func rename(_ sender: Any?) {
+        guard ensureWritable() else { return }
         guard table.selectedRowIndexes.count == 1, let row = table.selectedRowIndexes.first,
               let nameColumn = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "name" }),
               let cell = table.view(atColumn: nameColumn, row: row, makeIfNecessary: true) as? NSTableCellView,
@@ -777,7 +894,9 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     @objc private func openWith(_ sender: NSMenuItem) {
         guard let app = sender.representedObject as? URL else { return }
-        NSWorkspace.shared.open(selectedURLs, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        withRealURLs(selectedURLs) { urls in
+            NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        }
     }
 
     // MARK: - Quick filter
@@ -826,7 +945,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         if QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
             panel.orderOut(nil)
         } else if !selectedURLs.isEmpty {
-            panel.makeKeyAndOrderFront(nil)
+            withRealURLs(selectedURLs) { [weak self] urls in
+                self?.previewURLs = urls
+                panel.makeKeyAndOrderFront(nil)
+            }
         }
     }
 
@@ -935,10 +1057,12 @@ final class FileTableView: NSTableView {
 }
 
 extension ListerViewController: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { selectedURLs.count }
+    private var previewItems: [URL] { previewURLs ?? selectedURLs }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewItems.count }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
-        selectedURLs[index] as NSURL
+        previewItems[index] as NSURL
     }
 
     /// Arrow keys in the panel move the selection in the list.

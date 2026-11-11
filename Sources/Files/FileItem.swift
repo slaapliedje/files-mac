@@ -32,8 +32,27 @@ struct FileItem {
         type = values.contentType
     }
 
+    /// An entry inside an archive; `url` is its virtual path.
+    init(archiveEntry entry: ArchiveIndex.Entry, in directory: URL) {
+        url = directory.appendingPathComponent(entry.name)
+        name = entry.name
+        isDirectory = entry.isDirectory
+        isPackage = false
+        isSymlink = entry.isSymlink
+        size = entry.isDirectory ? nil : entry.size
+        modified = entry.modified
+        type = entry.isDirectory ? .folder : UTType(filenameExtension: url.pathExtension)
+    }
+
     static func load(_ directory: URL, showHidden: Bool) throws -> [FileItem] {
-        try FileManager.default
+        if let (archive, inner) = ArchiveSupport.split(directory) {
+            let index = try ArchiveIndex.load(archive)
+            guard let entries = index.children[inner] else { throw CocoaError(.fileNoSuchFile) }
+            return entries
+                .filter { showHidden || !$0.name.hasPrefix(".") }
+                .map { FileItem(archiveEntry: $0, in: directory) }
+        }
+        return try FileManager.default
             .contentsOfDirectory(at: directory, includingPropertiesForKeys: keys,
                                  options: showHidden ? [] : [.skipsHiddenFiles])
             .compactMap(FileItem.init)

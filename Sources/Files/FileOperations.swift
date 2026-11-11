@@ -6,7 +6,8 @@ final class FileOperations {
     static let shared = FileOperations()
     static let didFinish = Notification.Name("org.mmga.files.operationFinished")
 
-    enum Kind { case copy, move, trash, delete }
+    /// `extract` copies entries out of an archive (sources are virtual paths).
+    enum Kind { case copy, move, trash, delete, extract }
 
     struct Status {
         var title: String
@@ -71,6 +72,7 @@ final class FileOperations {
         case .move: verb = "Moving"
         case .trash: verb = "Trashing"
         case .delete: verb = "Deleting"
+        case .extract: verb = "Extracting"
         }
 
         switch kind {
@@ -109,19 +111,9 @@ final class FileOperations {
                 } else if destination.standardizedFileURL.path.hasPrefix(source.standardizedFileURL.path + "/") {
                     errors.append("\(source.lastPathComponent): can't \(kind == .move ? "move" : "copy") a folder into itself")
                     continue
-                } else if Self.exists(target) {
-                    let choice = policy ?? askConflict(target)
-                    if choice.applyToAll { policy = choice }
-                    switch choice.action {
-                    case .skip: continue
-                    case .cancel: cancelled = true; continue
-                    case .keepBoth: target = Self.uniqueURL(for: target, suffix: nil)
-                    case .replace:
-                        do { try FileManager.default.removeItem(at: target) } catch {
-                            errors.append("\(target.lastPathComponent): \(error.localizedDescription)")
-                            continue
-                        }
-                    }
+                } else {
+                    guard let resolved = resolveConflict(target, policy: &policy, errors: &errors) else { continue }
+                    target = resolved
                 }
 
                 do {
@@ -141,6 +133,37 @@ final class FileOperations {
                         errors.append("\(source.lastPathComponent): \(error.localizedDescription)")
                     }
                 }
+            }
+
+        case .extract:
+            guard let destination, let (archive, _) = ArchiveSupport.split(sources[0]) else { return }
+            report("Reading \(archive.lastPathComponent)…", nil, force: true)
+            do {
+                let index = try ArchiveIndex.load(archive)
+                var items: [(inner: String, target: URL)] = []
+                var policy: ConflictChoice?
+                for source in sources where !cancelled {
+                    guard let (_, inner) = ArchiveSupport.split(source), !inner.isEmpty else { continue }
+                    let targetName = sources.count == 1 ? name ?? source.lastPathComponent : source.lastPathComponent
+                    guard let target = resolveConflict(destination.appendingPathComponent(targetName),
+                                                       policy: &policy, errors: &errors) else { continue }
+                    items.append((inner, target))
+                }
+                guard !cancelled, !items.isEmpty else { break }
+                totalBytes = items.reduce(0) { $0 + index.size(of: $1.inner) }
+                finishedBytes = 0
+                innerFinished = 0
+                currentFileCopied = 0
+                currentTitle = "Extracting \(items.count == 1 ? items[0].target.lastPathComponent : "\(items.count) items") from \(archive.lastPathComponent)"
+                errors += try ArchiveExtractor.extract(archive, items: items) { bytes in
+                    currentFileCopied = bytes
+                    report(currentTitle, fraction)
+                    return !cancelled
+                }
+            } catch let error as CocoaError where error.code == .userCancelled {
+                // Cancelled; the partial file is already gone.
+            } catch {
+                errors.append("\(archive.lastPathComponent): \(error.localizedDescription)")
             }
         }
 
@@ -218,6 +241,32 @@ final class FileOperations {
     }
 
     // MARK: - Conflicts
+
+    /// The URL to write to when `target` may already exist: asks (or applies
+    /// "apply to all"), clears the way for Replace, renames for Keep Both.
+    /// Nil means skip this item.
+    private func resolveConflict(_ target: URL, policy: inout ConflictChoice?, errors: inout [String]) -> URL? {
+        guard Self.exists(target) else { return target }
+        let choice = policy ?? askConflict(target)
+        if choice.applyToAll { policy = choice }
+        switch choice.action {
+        case .skip:
+            return nil
+        case .cancel:
+            cancelled = true
+            return nil
+        case .keepBoth:
+            return Self.uniqueURL(for: target, suffix: nil)
+        case .replace:
+            do {
+                try FileManager.default.removeItem(at: target)
+                return target
+            } catch {
+                errors.append("\(target.lastPathComponent): \(error.localizedDescription)")
+                return nil
+            }
+        }
+    }
 
     struct ConflictChoice {
         enum Action { case replace, keepBoth, skip, cancel }

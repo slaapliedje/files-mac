@@ -18,6 +18,12 @@ enum Placeholders {
     private static let pattern = try! NSRegularExpression(pattern: #"\{(f|F|o|O|s|d|t|Rs:[^}]*)\}"#)
     private static let selectionTokens: Set<String> = ["f", "F", "o", "O"]
 
+    static func usesSelection(_ template: String) -> Bool {
+        let text = template as NSString
+        return pattern.matches(in: template, range: NSRange(location: 0, length: text.length))
+            .contains { selectionTokens.contains(text.substring(with: $0.range(at: 1))) }
+    }
+
     /// Returns one command per selected file if the template uses {f} or {o},
     /// otherwise a single command. Returns nil if the template needs a
     /// selection, DEST or drop target that isn't there, or if a prompt is cancelled.
@@ -110,8 +116,15 @@ extension MainWindowController {
             builtin(self, expanded.first ?? "")
             return
         }
+        // Inside an archive, commands get extracted copies of the selection.
+        if selection == nil, source.archiveLocation != nil, Placeholders.usesSelection(trimmed) {
+            source.withRealURLs(source.selectedURLs) { [weak self] urls in
+                self?.run(command, mode: mode, selection: urls, target: target)
+            }
+            return
+        }
         guard let invocations = expand(trimmed, quoted: true, selection: selection, target: target) else { return }
-        let directory = source.directory
+        let directory = source.realDirectory
         for invocation in invocations {
             switch mode {
             case .terminal:
