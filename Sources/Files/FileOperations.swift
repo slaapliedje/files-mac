@@ -14,8 +14,16 @@ final class FileOperations {
         var queued: Int
     }
 
-    /// Called on the main thread; nil means idle.
-    var onStatus: ((Status?) -> Void)?
+    /// Status observers run on the main thread; nil means idle.
+    private var observers: [(Status?) -> Void] = []
+
+    func addStatusObserver(_ observer: @escaping (Status?) -> Void) {
+        observers.append(observer)
+    }
+
+    private func notify(_ status: Status?) {
+        observers.forEach { $0(status) }
+    }
 
     private let queue = DispatchQueue(label: "org.mmga.files.operations")
     private let lock = NSLock()
@@ -45,7 +53,7 @@ final class FileOperations {
             run(kind, sources, destination, name)
             DispatchQueue.main.async { [self] in
                 queued -= 1
-                if queued == 0 { onStatus?(nil) }
+                if queued == 0 { notify(nil) }
                 NotificationCenter.default.post(name: Self.didFinish, object: nil)
             }
         }
@@ -157,7 +165,7 @@ final class FileOperations {
         guard force || now.timeIntervalSince(lastReport) > 0.1 else { return }
         lastReport = now
         DispatchQueue.main.async { [self] in
-            onStatus?(Status(title: title, fraction: fraction, queued: max(0, queued - 1)))
+            notify(Status(title: title, fraction: fraction, queued: max(0, queued - 1)))
         }
     }
 

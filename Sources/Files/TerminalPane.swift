@@ -48,6 +48,13 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.poll() }
     }
 
+    func terminate() {
+        timer?.invalidate()
+        timer = nil
+        guard isRunning else { return }
+        kill(terminal.process.shellPid, SIGHUP)
+    }
+
     /// True when the shell itself, not a program it launched, owns the terminal.
     var isIdle: Bool {
         guard isRunning else { return false }

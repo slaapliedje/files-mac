@@ -1,7 +1,7 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.2**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.3**.
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -13,9 +13,19 @@ System Settings → Privacy & Security → **Full Disk Access**.
 
 ## How it works
 
-The window holds two listers. Whichever one you last clicked or tabbed into is
-**SOURCE** (blue badge) and the other is **DEST** (orange badge). Commands act on
-the SOURCE selection, and F5/F6 copy or move it into DEST.
+Every lister has a badge. The lister you last clicked or tabbed into is
+**SOURCE** (blue), the one before it is **DEST** (orange), and any others are
+**OFF**. Commands act on the SOURCE selection, and F5/F6 copy or move it into
+DEST.
+
+As in Opus, this works **across windows**. Open a single-lister window (⌥⌘N),
+click a lister in your main window, then click the new window, and F5 copies
+between the two windows. ⌘N opens another dual-lister window.
+
+The open windows, their folders and whether their terminal is open are saved
+continuously and restored at launch. **Layouts → Save Layout…** (⌘S) stores the
+current window set under a name, and ⌥⌘1…9 brings one back. These are Opus
+"environments".
 
 ## Configuration
 
@@ -42,6 +52,32 @@ and `Go ~/src` are listed at the top of the config file. Shell commands run in
 
 Every button and hotkey also shows up in the **Commands** menu, which is how
 their keys work anywhere in the window.
+
+## Filetypes
+
+`[[filetype]]` entries in the config decide what happens to matching files. A
+filetype matches on any of:
+- a name glob (`match = ["*.tar.gz", "Makefile"]`),
+- a UTI (`uti = "public.image"`, which also covers its subtypes), or
+- magic bytes (`magic = "504B0304"`, so a zip still works with the wrong
+  extension).
+
+The first matching filetype wins. Each can set:
+- `open` for double-click/Return,
+- `middle` for middle-click, and
+- `drop` for files dropped onto a matching file, where `{F}` is the dropped files
+  and `{t}` is the file they were dropped on.
+
+`[[action]]` entries add context-menu items for a filetype. The defaults cover:
+
+| Filetype | Middle-click | Context menu |
+|---|---|---|
+| Text and source files | open in `$EDITOR` in the terminal pane | edit, line count |
+| Zip and tarballs | extract into DEST | extract here or to DEST, list contents |
+| Images | — | convert to JPEG into DEST, image info |
+
+The context menu also has **Open With** (every app that can open the
+selection) and **Quick Look**.
 
 ## Embedded terminal
 
@@ -74,12 +110,17 @@ Files. The exception is the key that toggles the pane.
 | ⇧F8, ⇧⌦ | Delete permanently (asks first) |
 | ⇧⌘S | Select by glob (`*.jpg; *.png`); right-click the button to deselect |
 | ⌘I | Invert selection |
+| ⌘F | Quick filter: type text or a glob, Return goes back to the list, Esc clears |
+| Space, ⌘Y | Quick Look (arrow keys keep moving through the list) |
+| ⌘N / ⌥⌘N | New dual-lister / single-lister window |
+| ⌘S, ⌥⌘1…9 | Save layout / load layout |
 | ⌘X / ⌘C / ⌘V | Cut / copy / paste files (interoperates with Finder) |
 | ⌥⌘C | Copy the full path(s) as text |
 | ⌘U | Swap the two listers' folders |
 | ⌘= | Show SOURCE's folder in DEST |
 | ⇧⌘H / ⇧⌘/ | Home / root |
 | Middle-click a folder | Open it in DEST |
+| Middle-click a file | Its filetype's `middle` command (default: open) |
 | Type a name | Jump to that file (type-select) |
 
 Keys in the F-key and ⌘U/⌘=/⇧⌘S/⌘I rows come from the default config, so you

@@ -1,4 +1,6 @@
 import AppKit
+import CryptoKit
+import UniformTypeIdentifiers
 
 /// Everything user-definable lives in ~/.config/mmga-files/config.toml.
 struct Config {
@@ -27,6 +29,36 @@ struct Config {
     var bankColumns = 8
     var buttons: [Command] = []
     var hotkeys: [Command] = []
+    var filetypes: [FileType] = []
+
+    /// Opus-style filetypes: what double-click, middle-click and drop-onto do
+    /// for matching files, plus extra context-menu actions.
+    struct FileType {
+        var name: String
+        var globs: [String]
+        var types: [UTType]
+        var magic: [[UInt8]]
+        var open: String?
+        var middle: String?
+        var drop: String?
+        var run: RunMode
+        var actions: [Command] = []
+
+        func matches(_ url: URL, type: UTType?) -> Bool {
+            let name = url.lastPathComponent
+            if globs.contains(where: { fnmatch($0, name, FNM_CASEFOLD) == 0 }) { return true }
+            if let type, types.contains(where: { type.conforms(to: $0) }) { return true }
+            guard !magic.isEmpty, let handle = try? FileHandle(forReadingFrom: url) else { return false }
+            defer { try? handle.close() }
+            let head = [UInt8]((try? handle.read(upToCount: magic.map(\.count).max() ?? 0)) ?? Data())
+            return magic.contains { head.starts(with: $0) }
+        }
+    }
+
+    /// The first filetype in config order that matches wins.
+    func filetype(for url: URL, type: UTType?) -> FileType? {
+        filetypes.first { $0.matches(url, type: type) }
+    }
 
     static var current = Config()
 
@@ -41,6 +73,56 @@ struct Config {
         bankColumns = max(1, (root["bank"] as? [String: Any])?["columns"] as? Int ?? bankColumns)
         buttons = try Self.commands(root["button"], table: "button")
         hotkeys = try Self.commands(root["hotkey"], table: "hotkey")
+        filetypes = try Self.filetypes(root["filetype"])
+
+        for (index, entry) in (root["action"] as? [[String: Any]] ?? []).enumerated() {
+            guard let typeName = entry["filetype"] as? String,
+                  let typeIndex = filetypes.firstIndex(where: { $0.name == typeName }) else {
+                throw ConfigError("action #\(index + 1): filetype must name one of the [[filetype]] entries")
+            }
+            filetypes[typeIndex].actions += try Self.commands([entry], table: "action")
+        }
+    }
+
+    private static func filetypes(_ value: Any?) throws -> [FileType] {
+        guard let value else { return [] }
+        guard let tables = value as? [[String: Any]] else { throw ConfigError("use [[filetype]] for filetypes") }
+        return try tables.enumerated().map { index, entry in
+            let label = "filetype #\(index + 1)"
+            guard let name = entry["name"] as? String else { throw ConfigError("\(label) has no name") }
+            func strings(_ key: String) throws -> [String] {
+                guard let raw = entry[key] else { return [] }
+                if let single = raw as? String { return [single] }
+                guard let list = raw as? [Any], let strings = list as? [String] else {
+                    throw ConfigError("\(name): \(key) must be a string or a list of strings")
+                }
+                return strings
+            }
+            let types = try strings("uti").map { id -> UTType in
+                guard let type = UTType(id) else { throw ConfigError("\(name): unknown UTI '\(id)'") }
+                return type
+            }
+            let magic = try strings("magic").map { hex -> [UInt8] in
+                let digits = hex.filter { !$0.isWhitespace }
+                guard digits.count % 2 == 0, !digits.isEmpty else { throw ConfigError("\(name): bad magic '\(hex)'") }
+                return try stride(from: 0, to: digits.count, by: 2).map { offset in
+                    let start = digits.index(digits.startIndex, offsetBy: offset)
+                    guard let byte = UInt8(digits[start...digits.index(after: start)], radix: 16) else {
+                        throw ConfigError("\(name): bad magic '\(hex)'")
+                    }
+                    return byte
+                }
+            }
+            let runName = entry["run"] as? String ?? "background"
+            guard let run = RunMode(rawValue: runName) else { throw ConfigError("\(name): unknown run mode '\(runName)'") }
+            let filetype = FileType(name: name, globs: try strings("match"), types: types, magic: magic,
+                                    open: entry["open"] as? String, middle: entry["middle"] as? String,
+                                    drop: entry["drop"] as? String, run: run)
+            if filetype.globs.isEmpty && filetype.types.isEmpty && filetype.magic.isEmpty {
+                throw ConfigError("\(name): needs at least one of match, uti or magic")
+            }
+            return filetype
+        }
     }
 
     private static func commands(_ value: Any?, table: String) throws -> [Command] {
@@ -123,10 +205,18 @@ enum ConfigStore {
     private static var lastModified: Date?
 
     static func start() {
-        if !FileManager.default.fileExists(atPath: file.path) {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? defaultConfig.write(to: file, atomically: true, encoding: .utf8)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // Write the default on first run, and upgrade it in place as long as the
+        // user has never edited it (it still matches the default we last wrote).
+        let existing = try? String(contentsOf: file, encoding: .utf8)
+        let lastWritten = UserDefaults.standard.string(forKey: "configDefaultHash")
+        if existing == nil || (existing.map(hash) == lastWritten && existing != defaultConfig) {
+            if (try? defaultConfig.write(to: file, atomically: true, encoding: .utf8)) != nil {
+                UserDefaults.standard.set(hash(defaultConfig), forKey: "configDefaultHash")
+            }
         }
+        // Always-current reference copy, so new defaults can be diffed and merged in.
+        try? defaultConfig.write(to: directory.appendingPathComponent("config.default.toml"), atomically: true, encoding: .utf8)
         load(reportErrors: true)
         watch()
     }
@@ -149,6 +239,10 @@ enum ConfigStore {
         }
         NotificationCenter.default.post(name: changed, object: nil)
         NotificationCenter.default.post(name: Prefs.changed, object: nil)
+    }
+
+    private static func hash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     private static func modificationDate() -> Date? {
@@ -174,6 +268,7 @@ enum ConfigStore {
 
     static let defaultConfig = #"""
 # Files configuration. Changes take effect as soon as you save.
+# config.default.toml next to this file always holds the latest defaults.
 #
 # A command is either a built-in or a shell command. Shell commands run in your
 # login shell ($SHELL -l -c) with the SOURCE folder as working directory.
@@ -183,6 +278,7 @@ enum ConfigStore {
 #   {F}  all selected paths; the command runs once
 #   {o}  each selected name, without folder  {O}  all selected names
 #   {s}  SOURCE folder                        {d}  DEST folder
+#   {t}  the file dropped onto (filetype `drop` commands only)
 #   {Rs:Prompt}  ask for a string             {Rs:Prompt:default}  ...with a default
 #
 # run = "background"  run quietly; show errors if it fails (default)
@@ -304,5 +400,93 @@ key = "shift+F4"
 [[hotkey]]
 command = "Invert"
 key = "cmd+i"
+
+# Filetypes decide what happens to matching files (folders are never matched).
+# The first matching filetype wins. Match on any of:
+#   match = glob(s) on the name     uti = type(s) like "public.image"
+#   magic = hex prefix(es) of the file contents, e.g. "89504E47"
+#
+# open   = double-click / Return (default: the system's default app)
+# middle = middle-click             (default: same as double-click)
+# drop   = files dropped onto it; {F} is the dropped files, {t} this file
+# run    = how those three run (see above)
+# [[action]] entries with a matching `filetype` show up in the context menu.
+
+[[filetype]]
+name = "Text"
+match = ["*.txt", "*.md", "*.toml", "*.conf", "*.cfg", "*.ini", "*.log", "Makefile", "Dockerfile", ".*rc"]
+uti = ["public.source-code", "public.script", "public.json", "public.yaml", "public.xml"]
+middle = "${EDITOR:-vi} {F}"
+run = "terminal"
+
+[[action]]
+filetype = "Text"
+label = "Edit in $EDITOR"
+command = "${EDITOR:-vi} {F}"
+run = "terminal"
+
+[[action]]
+filetype = "Text"
+label = "Line Count"
+command = "wc -l {F}"
+run = "output"
+
+[[filetype]]
+name = "Zip"
+match = ["*.zip"]
+magic = "504B0304"
+middle = "ditto -x -k {f} {d}"
+
+[[action]]
+filetype = "Zip"
+label = "Extract Here"
+command = "ditto -x -k {f} {s}"
+
+[[action]]
+filetype = "Zip"
+label = "Extract to Dest"
+command = "ditto -x -k {f} {d}"
+
+[[action]]
+filetype = "Zip"
+label = "List Contents"
+command = "unzip -l {f}"
+run = "output"
+
+[[filetype]]
+name = "Tarball"
+match = ["*.tar", "*.tar.gz", "*.tgz", "*.tar.bz2", "*.tbz2", "*.tar.xz", "*.txz", "*.tar.zst"]
+middle = "tar -xf {f} -C {d}"
+
+[[action]]
+filetype = "Tarball"
+label = "Extract Here"
+command = "tar -xf {f} -C {s}"
+
+[[action]]
+filetype = "Tarball"
+label = "Extract to Dest"
+command = "tar -xf {f} -C {d}"
+
+[[action]]
+filetype = "Tarball"
+label = "List Contents"
+command = "tar -tvf {f}"
+run = "output"
+
+[[filetype]]
+name = "Image"
+uti = ["public.image"]
+
+[[action]]
+filetype = "Image"
+label = "Convert to JPEG → Dest"
+command = "sips -s format jpeg {f} --out {d}/{o}.jpg"
+
+[[action]]
+filetype = "Image"
+label = "Image Info"
+command = "sips -g all {F}"
+run = "output"
 """#
 }

@@ -53,7 +53,7 @@ baseline behaviour rather than options.
    Delete/MakeDir with a progress queue.
 2. ✅ **v0.2.** The button bank, the config file and the command placeholder
    engine. Terminal-here and the embedded terminal.
-3. **v0.3.** Filetypes and actions, multiple lister windows, saved layouts, and
+3. ✅ **v0.3.** Filetypes and actions, multiple lister windows, saved layouts, and
    quick filter/select-by-pattern.
 4. **Later.** Archive browsing as folders, SFTP listers, folder compare/sync,
    and an optional "set as default folder handler".

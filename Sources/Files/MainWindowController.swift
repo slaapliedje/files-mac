@@ -1,12 +1,20 @@
 import AppKit
 
-/// A dual-lister window. Whichever lister you last touched is SOURCE and the
-/// other is DEST; commands act on the SOURCE selection and target DEST.
+/// A window with one or two listers, a button bank and an optional terminal.
+/// SOURCE and DEST are global across windows (see ListerRegistry); commands act
+/// on the SOURCE selection and target DEST, wherever they are.
 final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitViewDelegate, ListerHost {
-    private let left: ListerViewController
-    private let right: ListerViewController
-    private(set) var source: ListerViewController
-    var dest: ListerViewController { source === left ? right : left }
+    static let willClose = Notification.Name("org.mmga.files.windowWillClose")
+
+    let listers: [ListerViewController]
+    /// The lister in this window that was active most recently.
+    private var activeLister: ListerViewController
+
+    var source: ListerViewController { ListerRegistry.shared.source ?? activeLister }
+    var dest: ListerViewController? {
+        let dest = ListerRegistry.shared.dest
+        return dest === source ? nil : dest
+    }
 
     let terminalPane = TerminalPane()
     private let outerSplit = NSSplitView()
@@ -15,65 +23,78 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     private let jobLabel = NSTextField(labelWithString: "")
     private let jobProgress = NSProgressIndicator()
 
-    init() {
-        let home = URL(fileURLWithPath: NSHomeDirectory())
-        let downloads = home.appendingPathComponent("Downloads")
-        left = ListerViewController(side: "left", directory: Self.initialDirectory("left", fallback: home))
-        right = ListerViewController(side: "right", directory: Self.initialDirectory("right", fallback: downloads))
-        source = left
+    init(layout: WindowLayout) {
+        let paths = layout.paths.isEmpty ? [NSHomeDirectory()] : Array(layout.paths.prefix(2))
+        let names = paths.count == 1 ? ["single"] : ["left", "right"]
+        listers = zip(paths, names).map { path, name in
+            ListerViewController(directory: Self.existingDirectory(path), autosaveName: name)
+        }
+        activeLister = listers[0]
 
-        let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        window.minSize = NSSize(width: 700, height: 400)
+        let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: paths.count == 1 ? 700 : 1200, height: 760),
+                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                backing: .buffered, defer: false)
+        window.minSize = NSSize(width: paths.count == 1 ? 420 : 700, height: 400)
+        window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
         window.terminalView = terminalPane.terminal
 
-        left.host = self
-        right.host = self
+        listers.forEach { $0.host = self }
         window.contentView = buildContent()
-        window.setFrameAutosaveName("MainWindow")
-        if !window.setFrameUsingName("MainWindow") { window.center() }
-        updateRoles()
-        window.initialFirstResponder = left.table
+        listers.forEach(ListerRegistry.shared.add)
+        if let frame = layout.frame {
+            window.setFrame(NSRectFromString(frame), display: false)
+        } else {
+            window.center()
+        }
+        window.title = activeLister.directory.path
+        window.initialFirstResponder = activeLister.table
 
-        FileOperations.shared.onStatus = { [weak self] status in self?.showJob(status) }
+        FileOperations.shared.addStatusObserver { [weak self] status in self?.showJob(status) }
         bank.onRun = { [weak self] command, mode in self?.run(command, mode: mode) }
         terminalPane.onDirectoryChange = { [weak self] url in
-            guard let self, TerminalPane.realPath(self.source.directory.path) != url.path else { return }
-            self.source.navigate(to: url)
+            guard let self, TerminalPane.realPath(self.activeLister.directory.path) != url.path else { return }
+            self.activeLister.navigate(to: url)
         }
         terminalPane.onExit = { [weak self] in self?.hideTerminal() }
         NotificationCenter.default.addObserver(forName: ConfigStore.changed, object: nil, queue: .main) { [weak self] _ in
             self?.bank.rebuild()
         }
         bank.rebuild()
+        if layout.terminal {
+            DispatchQueue.main.async { self.showTerminal(focus: false) }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private static func initialDirectory(_ side: String, fallback: URL) -> URL {
+    var layout: WindowLayout {
+        WindowLayout(frame: window.map { NSStringFromRect($0.frame) },
+                     paths: listers.map(\.directory.path),
+                     terminal: !terminalPane.isHidden)
+    }
+
+    private static func existingDirectory(_ path: String) -> URL {
+        var url = URL(fileURLWithPath: path)
         var isDirectory: ObjCBool = false
-        if let path = Prefs.lastPath(side), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
-           isDirectory.boolValue {
-            return URL(fileURLWithPath: path)
+        while !(FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue) {
+            guard url.path != "/" else { return URL(fileURLWithPath: NSHomeDirectory()) }
+            url.deleteLastPathComponent()
         }
-        return FileManager.default.fileExists(atPath: fallback.path) ? fallback : URL(fileURLWithPath: NSHomeDirectory())
+        return url
     }
 
     private func buildContent() -> NSView {
-        let listers = NSSplitView()
-        listers.isVertical = true
-        listers.dividerStyle = .thin
-        listers.addArrangedSubview(left.view)
-        listers.addArrangedSubview(right.view)
-        listers.autosaveName = "ListerSplit"
+        let listerSplit = NSSplitView()
+        listerSplit.isVertical = true
+        listerSplit.dividerStyle = .thin
+        listers.forEach { listerSplit.addArrangedSubview($0.view) }
 
         outerSplit.isVertical = false
         outerSplit.dividerStyle = .thin
         outerSplit.delegate = self
-        outerSplit.addArrangedSubview(listers)
+        outerSplit.addArrangedSubview(listerSplit)
         outerSplit.addArrangedSubview(terminalPane)
         outerSplit.setHoldingPriority(.defaultLow - 1, forSubviewAt: 0)
         outerSplit.setHoldingPriority(.defaultLow + 1, forSubviewAt: 1)
@@ -111,33 +132,42 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         min(proposed, splitView.bounds.height - 80)
     }
 
-    // MARK: - SOURCE / DEST
-
-    func listerDidBecomeActive(_ lister: ListerViewController) {
-        guard lister !== source else { return }
-        source = lister
-        updateRoles()
-        if !terminalPane.isHidden { terminalPane.follow(source.directory) }
+    func windowWillClose(_ notification: Notification) {
+        listers.forEach(ListerRegistry.shared.remove)
+        terminalPane.terminate()
+        NotificationCenter.default.post(name: Self.willClose, object: self)
     }
 
-    func listerDidNavigate(_ lister: ListerViewController) {
-        guard lister === source else { return }
+    // MARK: - ListerHost
+
+    func listerDidBecomeActive(_ lister: ListerViewController) {
+        ListerRegistry.shared.activate(lister)
+        guard lister !== activeLister else { return }
+        activeLister = lister
         window?.title = lister.directory.path
         if !terminalPane.isHidden { terminalPane.follow(lister.directory) }
     }
 
-    func otherLister(of lister: ListerViewController) -> ListerViewController {
-        lister === left ? right : left
+    func listerDidNavigate(_ lister: ListerViewController) {
+        guard lister === activeLister else { return }
+        window?.title = lister.directory.path
+        if !terminalPane.isHidden { terminalPane.follow(lister.directory) }
     }
 
+    func otherLister(of lister: ListerViewController) -> ListerViewController? {
+        ListerRegistry.shared.counterpart(of: lister)
+    }
+
+    /// Tab: the other lister in this window, or DEST/SOURCE in another window.
     func switchLister(from lister: ListerViewController) {
-        otherLister(of: lister).focusTable()
+        let target = listers.first { $0 !== lister } ?? ListerRegistry.shared.counterpart(of: lister)
+        guard let target else { return NSSound.beep() }
+        target.view.window?.makeKeyAndOrderFront(nil)
+        target.focusTable()
     }
 
-    private func updateRoles() {
-        source.role = .source
-        dest.role = .dest
-        window?.title = source.directory.path
+    func runCommand(_ command: String, mode: Config.RunMode, selection: [URL], target: URL?) {
+        run(command, mode: mode, selection: selection, target: target)
     }
 
     // MARK: - Terminal pane
@@ -154,22 +184,24 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 
     func showTerminal(focus: Bool) {
         if terminalPane.isHidden {
+            NotificationCenter.default.post(name: Session.changed, object: nil)
             terminalPane.isHidden = false
             let height = outerSplit.bounds.height
             outerSplit.setPosition(height - min(260, height * 0.4), ofDividerAt: 0)
         }
         if terminalPane.isRunning {
-            terminalPane.follow(source.directory)
+            terminalPane.follow(activeLister.directory)
         } else {
-            terminalPane.start(in: source.directory)
+            terminalPane.start(in: activeLister.directory)
         }
         if focus { window?.makeFirstResponder(terminalPane.terminal) }
     }
 
     func hideTerminal() {
+        NotificationCenter.default.post(name: Session.changed, object: nil)
         terminalPane.isHidden = true
         outerSplit.adjustSubviews()
-        source.focusTable()
+        activeLister.focusTable()
     }
 
     // MARK: - Commands
@@ -180,24 +212,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
     }
 
     @objc func copyToDest(_ sender: Any?) {
-        let urls = source.selectedURLs
-        guard !urls.isEmpty else { return NSSound.beep() }
-        FileOperations.shared.enqueue(.copy, urls, to: dest.directory)
+        transfer(.copy)
     }
 
     @objc func moveToDest(_ sender: Any?) {
+        transfer(.move)
+    }
+
+    private func transfer(_ kind: FileOperations.Kind) {
         let urls = source.selectedURLs
-        guard !urls.isEmpty else { return NSSound.beep() }
-        FileOperations.shared.enqueue(.move, urls, to: dest.directory)
+        guard !urls.isEmpty, let dest else { return NSSound.beep() }
+        FileOperations.shared.enqueue(kind, urls, to: dest.directory)
     }
 
     @objc func swapListers(_ sender: Any?) {
-        let (a, b) = (left.directory, right.directory)
-        left.navigate(to: b)
-        right.navigate(to: a)
+        guard let dest else { return NSSound.beep() }
+        let (a, b) = (source.directory, dest.directory)
+        source.navigate(to: b)
+        dest.navigate(to: a)
     }
 
     @objc func sameDirectoryInDest(_ sender: Any?) {
+        guard let dest else { return NSSound.beep() }
         dest.navigate(to: source.directory)
     }
 
@@ -212,9 +248,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         }
     }
 
-    // Menu commands sent while focus is outside a lister go to SOURCE.
+    // Menu commands sent while focus is outside a lister go to this window's lister.
     override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
-        source.responds(to: action) ? source : super.supplementalTarget(forAction: action, sender: sender)
+        activeLister.responds(to: action) ? activeLister : super.supplementalTarget(forAction: action, sender: sender)
     }
 
     // MARK: - Job status

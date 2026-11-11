@@ -15,18 +15,19 @@ final class CommandBox: NSObject {
 }
 
 enum Placeholders {
-    private static let pattern = try! NSRegularExpression(pattern: #"\{(f|F|o|O|s|d|Rs:[^}]*)\}"#)
+    private static let pattern = try! NSRegularExpression(pattern: #"\{(f|F|o|O|s|d|t|Rs:[^}]*)\}"#)
     private static let selectionTokens: Set<String> = ["f", "F", "o", "O"]
 
     /// Returns one command per selected file if the template uses {f} or {o},
     /// otherwise a single command. Returns nil if the template needs a
-    /// selection and there is none, or if a prompt is cancelled.
-    static func expand(_ template: String, selection: [URL], source: URL, dest: URL, quoted: Bool,
-                       ask: (_ title: String, _ defaultValue: String) -> String?) -> [String]? {
+    /// selection, DEST or drop target that isn't there, or if a prompt is cancelled.
+    static func expand(_ template: String, selection: [URL], source: URL, dest: URL?, target: URL? = nil,
+                       quoted: Bool, ask: (_ title: String, _ defaultValue: String) -> String?) -> [String]? {
         let text = template as NSString
         let matches = pattern.matches(in: template, range: NSRange(location: 0, length: text.length))
         let tokens = matches.map { text.substring(with: $0.range(at: 1)) }
         if selection.isEmpty, tokens.contains(where: selectionTokens.contains) { return nil }
+        if dest == nil && tokens.contains("d") || target == nil && tokens.contains("t") { return nil }
 
         var answers: [String: String] = [:]
         for token in tokens where token.hasPrefix("Rs:") && answers[token] == nil {
@@ -52,7 +53,8 @@ enum Placeholders {
                 case "F": result += selection.map { quote($0.path) }.joined(separator: " ")
                 case "O": result += selection.map { quote($0.lastPathComponent) }.joined(separator: " ")
                 case "s": result += quote(source.path)
-                case "d": result += quote(dest.path)
+                case "d": result += quote(dest!.path)
+                case "t": result += quote(target!.path)
                 default: result += quote(answers[token] ?? "")
                 }
                 position = match.range.location + match.range.length
@@ -81,7 +83,7 @@ extension MainWindowController {
         "terminalpane": { w, _ in w.toggleTerminal(nil) },
         "swap": { w, _ in w.swapListers(nil) },
         "samedir": { w, _ in w.sameDirectoryInDest(nil) },
-        "refresh": { w, _ in w.source.reload(); w.dest.reload() },
+        "refresh": { w, _ in w.source.reload(); w.dest?.reload() },
         "togglehidden": { _, _ in Prefs.showHidden.toggle() },
         "parent": { w, _ in w.source.goUp(nil) },
         "home": { w, _ in w.source.goHome(nil) },
@@ -97,7 +99,9 @@ extension MainWindowController {
         command.trimmingCharacters(in: .whitespaces).prefix { !$0.isWhitespace }.lowercased() == name
     }
 
-    func run(_ command: String, mode: Config.RunMode) {
+    /// `selection` overrides the SOURCE selection (filetype actions, drops);
+    /// `target` is the file something was dropped onto.
+    func run(_ command: String, mode: Config.RunMode, selection: [URL]? = nil, target: URL? = nil) {
         let trimmed = command.trimmingCharacters(in: .whitespaces)
         let name = String(trimmed.prefix { !$0.isWhitespace })
         if let builtin = Self.builtins[name.lowercased()] {
@@ -106,7 +110,7 @@ extension MainWindowController {
             builtin(self, expanded.first ?? "")
             return
         }
-        guard let invocations = expand(trimmed, quoted: true) else { return }
+        guard let invocations = expand(trimmed, quoted: true, selection: selection, target: target) else { return }
         let directory = source.directory
         for invocation in invocations {
             switch mode {
@@ -123,7 +127,7 @@ extension MainWindowController {
 
     private func transferAs(_ kind: FileOperations.Kind, _ name: String) {
         let urls = source.selectedURLs
-        guard urls.count == 1 else { return NSSound.beep() }
+        guard urls.count == 1, let dest else { return NSSound.beep() }
         let verb = kind == .copy ? "Copy" : "Move"
         guard let newName = name.isEmpty
                 ? source.prompt("\(verb) As", message: "New name in \(dest.directory.path):",
@@ -133,9 +137,10 @@ extension MainWindowController {
     }
 
     /// Expands placeholders against the current SOURCE/DEST; nil if cancelled.
-    func expand(_ template: String, quoted: Bool) -> [String]? {
+    func expand(_ template: String, quoted: Bool, selection: [URL]? = nil, target: URL? = nil) -> [String]? {
         let result = Placeholders.expand(
-            template, selection: source.selectedURLs, source: source.directory, dest: dest.directory,
+            template, selection: selection ?? source.selectedURLs, source: source.directory,
+            dest: dest?.directory, target: target,
             quoted: quoted, ask: { [source] title, defaultValue in
                 source.prompt(title, message: "", defaultValue: defaultValue)
             })

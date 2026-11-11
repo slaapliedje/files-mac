@@ -1,7 +1,7 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    private var windowController: MainWindowController?
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
+    private var windows: [MainWindowController] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.register()
@@ -11,18 +11,134 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.rebuildCommandsMenu()
         }
         rebuildCommandsMenu()
-        showMainWindow()
+        NotificationCenter.default.addObserver(forName: MainWindowController.willClose, object: nil,
+                                               queue: .main) { [weak self] note in
+            self?.windows.removeAll { $0 === note.object as AnyObject }
+        }
+        for name in [Session.changed, NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification,
+                     MainWindowController.willClose] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.scheduleSessionSave()
+            }
+        }
+        open(Session.load() ?? [Session.defaultLayout])
         NSApp.activate()
     }
 
+    private var sessionSavePending = false
+
+    /// Saved continuously (debounced), not just on quit, so a crash or
+    /// force-quit doesn't lose the window set.
+    private func scheduleSessionSave() {
+        guard !sessionSavePending else { return }
+        sessionSavePending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            self.sessionSavePending = false
+            // Closing the last window shouldn't wipe the session.
+            if !self.windows.isEmpty { Session.save(self.currentLayouts) }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if !windows.isEmpty { Session.save(currentLayouts) }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { showMainWindow() }
+        if windows.isEmpty { open([Session.defaultLayout]) }
         return true
     }
 
-    private func showMainWindow() {
-        if windowController == nil { windowController = MainWindowController() }
-        windowController?.showWindow(nil)
+    // MARK: - Windows and layouts
+
+    /// Windows in front-to-back order, so a restored session stacks the same way.
+    private var currentLayouts: [WindowLayout] {
+        let order = NSApp.orderedWindows
+        func rank(_ controller: MainWindowController) -> Int {
+            order.firstIndex { $0 === controller.window } ?? .max
+        }
+        return windows.sorted { rank($0) < rank($1) }.map(\.layout)
+    }
+
+    private func open(_ layouts: [WindowLayout]) {
+        // Open back to front so the first layout ends up frontmost.
+        for layout in layouts.reversed() {
+            let controller = MainWindowController(layout: layout)
+            windows.append(controller)
+            controller.showWindow(nil)
+        }
+    }
+
+    private var currentDirectory: String {
+        ListerRegistry.shared.source?.directory.path ?? NSHomeDirectory()
+    }
+
+    private func openCascaded(_ paths: [String]) {
+        let controller = MainWindowController(layout: WindowLayout(frame: nil, paths: paths))
+        if let front = NSApp.keyWindow, let window = controller.window {
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
+        }
+        windows.append(controller)
+        controller.showWindow(nil)
+    }
+
+    @objc func newDualWindow(_ sender: Any?) {
+        let dest = ListerRegistry.shared.dest?.directory.path ?? NSHomeDirectory()
+        openCascaded([currentDirectory, dest])
+    }
+
+    @objc func newSingleWindow(_ sender: Any?) {
+        openCascaded([currentDirectory])
+    }
+
+    @objc func saveLayout(_ sender: Any?) {
+        let alert = NSAlert()
+        alert.messageText = "Save Layout"
+        alert.informativeText = "Saves every open window: its listers, folders, position and terminal."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: "")
+        field.placeholderString = "Layout name"
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        Session.named[name] = currentLayouts
+    }
+
+    @objc func loadLayout(_ sender: NSMenuItem) {
+        guard let layouts = Session.named[sender.title] else { return }
+        windows.forEach { $0.close() }
+        open(layouts)
+    }
+
+    @objc func deleteLayout(_ sender: NSMenuItem) {
+        Session.named[sender.title] = nil
+    }
+
+    private let layoutsMenu = NSMenu(title: "Layouts")
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === layoutsMenu else { return }
+        menu.removeAllItems()
+        menu.addItem(withTitle: "Save Layout…", action: #selector(saveLayout(_:)), keyEquivalent: "s").target = self
+        let names = Session.named.keys.sorted()
+        guard !names.isEmpty else { return }
+        menu.addItem(.separator())
+        for (index, name) in names.enumerated() {
+            let item = menu.addItem(withTitle: name, action: #selector(loadLayout(_:)),
+                                    keyEquivalent: index < 9 ? "\(index + 1)" : "")
+            item.keyEquivalentModifierMask = [.command, .option]
+            item.target = self
+        }
+        menu.addItem(.separator())
+        let delete = NSMenu()
+        for name in names {
+            delete.addItem(withTitle: name, action: #selector(deleteLayout(_:)), keyEquivalent: "").target = self
+        }
+        menu.addItem(withTitle: "Delete Layout", action: nil, keyEquivalent: "").submenu = delete
     }
 
     // MARK: - Global commands
@@ -108,7 +224,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Quit Files", #selector(NSApplication.terminate(_:)), "q"),
         ])
         submenu("File", [
+            item("New Window", #selector(newDualWindow(_:)), "n"),
+            item("New Single-Lister Window", #selector(newSingleWindow(_:)), "n", [.command, .option]),
+            sep(),
             item("Open", #selector(L.openSelection(_:)), "o"),
+            item("Quick Look", #selector(L.toggleQuickLook(_:)), "y"),
             item("Open Terminal Here", #selector(W.openTerminal(_:))),
             sep(),
             item("New Folder", #selector(L.newFolder(_:)), "n", [.command, .shift]),
@@ -136,6 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             sep(),
             item("Refresh", #selector(L.refresh(_:)), "r"),
             item("Edit Path", #selector(L.editPath(_:)), "l"),
+            item("Filter", #selector(L.showFilter(_:)), "f"),
             item("Terminal Pane", #selector(W.toggleTerminal(_:)), "`", .control),
         ])
         submenu("Go", [
@@ -150,6 +271,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let commandsHolder = NSMenuItem()
         commandsHolder.submenu = commandsMenu
         main.addItem(commandsHolder)
+        layoutsMenu.delegate = self
+        let layoutsHolder = NSMenuItem()
+        layoutsHolder.submenu = layoutsMenu
+        main.addItem(layoutsHolder)
         let window = NSMenu(title: "Window")
         window.addItem(item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"))
         window.addItem(item("Zoom", #selector(NSWindow.performZoom(_:))))

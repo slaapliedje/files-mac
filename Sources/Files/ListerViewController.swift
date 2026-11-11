@@ -1,18 +1,20 @@
 import AppKit
+import Quartz
 
 protocol ListerHost: AnyObject {
     func listerDidBecomeActive(_ lister: ListerViewController)
-    func otherLister(of lister: ListerViewController) -> ListerViewController
+    func otherLister(of lister: ListerViewController) -> ListerViewController?
     func switchLister(from lister: ListerViewController)
     func listerDidNavigate(_ lister: ListerViewController)
+    func runCommand(_ command: String, mode: Config.RunMode, selection: [URL], target: URL?)
 }
 
 /// One directory view: role badge, navigation, path bar, file table, status line.
-final class ListerViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+final class ListerViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
     enum Role { case source, dest, off }
 
     weak var host: ListerHost?
-    let side: String
+    private let autosaveName: String
     var role: Role = .off { didSet { updateBadge() } }
 
     private(set) var directory: URL
@@ -30,6 +32,9 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     private let pathBar = PathBar()
     let table = FileTableView()
     private let statusLabel = NSTextField(labelWithString: "")
+    private let filterField = NSSearchField()
+    /// Everything in the folder; `items` is this after the quick filter.
+    private var allItems: [FileItem] = []
 
     private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
@@ -43,8 +48,8 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         return formatter
     }()
 
-    init(side: String, directory: URL) {
-        self.side = side
+    init(directory: URL, autosaveName: String) {
+        self.autosaveName = autosaveName
         self.directory = directory
         super.init(nibName: nil, bundle: nil)
     }
@@ -91,7 +96,15 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
-        let footer = NSStackView(views: [statusLabel])
+        filterField.placeholderString = "Filter (text or glob)"
+        filterField.controlSize = .small
+        filterField.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        filterField.delegate = self
+        filterField.sendsSearchStringImmediately = true
+        filterField.isHidden = true
+        filterField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let footer = NSStackView(views: [statusLabel, NSView(), filterField])
         footer.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8)
 
         let stack = NSStackView(views: [header, scroll, footer])
@@ -161,7 +174,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             if id == "size" { column.headerCell.alignment = .right }
             table.addTableColumn(column)
         }
-        table.autosaveName = "lister.\(side)"
+        table.autosaveName = "lister.\(autosaveName)"
         table.autosaveTableColumns = true
         applySortFromPrefs()
     }
@@ -205,9 +218,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         directory = url
         pathBar.url = url
         watcher.watch(url)
-        Prefs.setLastPath(url.path, side)
+        clearFilter()
         reload(selecting: name.map { [$0] } ?? [], scrollToTop: true)
         host?.listerDidNavigate(self)
+        NotificationCenter.default.post(name: Session.changed, object: nil)
     }
 
     func go(toTyped text: String) {
@@ -262,7 +276,29 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             navigate(to: selected[0].url)
             return
         }
-        for item in selected where !item.isDirectory { NSWorkspace.shared.open(item.url) }
+        open(selected.filter { !$0.isDirectory }, using: \.open)
+    }
+
+    /// Runs each file's filetype command (grouped, so {F} gets them all), or
+    /// opens it with its default app when the filetype doesn't say.
+    private func open(_ files: [FileItem], using command: KeyPath<Config.FileType, String?>) {
+        var groups: [(Config.FileType, String, [URL])] = []
+        for item in files {
+            guard let filetype = Config.current.filetype(for: item.url, type: item.type),
+                  let text = filetype[keyPath: command] ?? filetype.open,
+                  !MainWindowController.isBuiltin(text, named: "open") else {
+                NSWorkspace.shared.open(item.url)
+                continue
+            }
+            if let index = groups.firstIndex(where: { $0.0.name == filetype.name && $0.1 == text }) {
+                groups[index].2.append(item.url)
+            } else {
+                groups.append((filetype, text, [item.url]))
+            }
+        }
+        for (filetype, text, urls) in groups {
+            host?.runCommand(text, mode: filetype.run, selection: urls, target: nil)
+        }
     }
 
     @objc func showPackageContents(_ sender: Any?) {
@@ -274,9 +310,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         guard items.indices.contains(row) else { return }
         let item = items[row]
         if item.isDirectory {
-            host?.otherLister(of: self).navigate(to: item.url)
+            guard let other = host?.otherLister(of: self) else { return NSSound.beep() }
+            other.navigate(to: item.url)
         } else {
-            NSWorkspace.shared.open(item.url)
+            open([item], using: \.middle)
         }
     }
 
@@ -316,8 +353,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         case .success(let loaded):
             loadError = nil
             let sort = Prefs.sort
-            items = FileItem.sorted(loaded, key: sort.key, ascending: sort.ascending, foldersFirst: Prefs.foldersFirst)
+            allItems = FileItem.sorted(loaded, key: sort.key, ascending: sort.ascending, foldersFirst: Prefs.foldersFirst)
+            items = filtered(allItems)
         case .failure(let error):
+            allItems = []
             items = []
             loadError = (error as NSError).localizedFailureReason ?? error.localizedDescription
         }
@@ -335,7 +374,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     private func updateStatus() {
         if let loadError { return showStatus("⚠︎ \(loadError)") }
         let selected = selectedItems
-        var parts = ["\(items.count) items"]
+        var parts = [items.count == allItems.count ? "\(items.count) items" : "\(items.count) of \(allItems.count) items"]
         if !selected.isEmpty {
             let bytes = selected.compactMap(\.size).reduce(0, +)
             parts.append("\(selected.count) selected (\(Self.byteFormatter.string(fromByteCount: bytes)))")
@@ -419,6 +458,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         updateStatus()
+        if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible,
+           panel.dataSource === self {
+            panel.reloadData()
+        }
     }
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor column: NSTableColumn?, row: Int) -> String? {
@@ -434,6 +477,14 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     private func dropTarget(row: Int, operation: NSTableView.DropOperation) -> URL {
         if operation == .on, items.indices.contains(row), items[row].isDirectory { return items[row].url }
         return directory
+    }
+
+    /// The filetype `drop` command for the file at `row`, if dropping there runs one.
+    private func dropCommand(row: Int, operation: NSTableView.DropOperation) -> (Config.FileType, String)? {
+        guard operation == .on, items.indices.contains(row), !items[row].isDirectory,
+              let filetype = Config.current.filetype(for: items[row].url, type: items[row].type),
+              let drop = filetype.drop else { return nil }
+        return (filetype, drop)
     }
 
     private func draggedURLs(_ info: NSDraggingInfo) -> [URL] {
@@ -455,6 +506,9 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        if dropCommand(row: row, operation: operation) != nil {
+            return draggedURLs(info).contains(items[row].url) ? [] : .generic
+        }
         let target = dropTarget(row: row, operation: operation)
         if target == directory { tableView.setDropRow(-1, dropOperation: .on) }
         let urls = draggedURLs(info)
@@ -468,8 +522,12 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
-        let target = dropTarget(row: row, operation: dropOperation)
         let urls = draggedURLs(info)
+        if let (filetype, command) = dropCommand(row: row, operation: dropOperation) {
+            host?.runCommand(command, mode: filetype.run, selection: urls, target: items[row].url)
+            return true
+        }
+        let target = dropTarget(row: row, operation: dropOperation)
         switch dragOperation(info, urls: urls, target: target) {
         case .move: FileOperations.shared.enqueue(.move, urls, to: target)
         case .copy: FileOperations.shared.enqueue(.copy, urls, to: target)
@@ -496,8 +554,10 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             deleteSelection(nil)
         case (48, []):                                  // Tab
             host?.switchLister(from: self)
+        case (49, []):                                  // Space
+            toggleQuickLook(nil)
         case (53, []):                                  // Esc
-            table.deselectAll(nil)
+            if filterField.isHidden { table.deselectAll(nil) } else { clearFilter() }
         default:
             return false
         }
@@ -631,6 +691,14 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if control === filterField {
+            switch selector {
+            case #selector(NSResponder.cancelOperation(_:)): clearFilter()
+            case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.moveDown(_:)): focusTable()
+            default: return false
+            }
+            return true
+        }
         guard selector == #selector(NSResponder.cancelOperation(_:)), let row = renamingRow else { return false }
         (control as? NSTextField)?.stringValue = items[row].name
         focusTable()
@@ -638,7 +706,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField, let row = renamingRow else { return }
+        guard let field = notification.object as? NSTextField, field !== filterField, let row = renamingRow else { return }
         renamingRow = nil
         field.isEditable = false
         let item = items[row]
@@ -668,6 +736,112 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     // MARK: - Context menu
 
+    private func commonFiletype(_ items: [FileItem]) -> Config.FileType? {
+        guard !items.contains(where: \.isDirectory) else { return nil }
+        let types = items.map { Config.current.filetype(for: $0.url, type: $0.type) }
+        guard let first = types.first ?? nil, types.allSatisfy({ $0?.name == first.name }) else { return nil }
+        return first
+    }
+
+    @objc func runFiletypeAction(_ sender: NSMenuItem) {
+        guard let box = sender.representedObject as? CommandBox else { return }
+        host?.runCommand(box.command, mode: box.run, selection: selectedURLs, target: nil)
+    }
+
+    /// Apps that can open every selected file, default app first.
+    private func openWithMenu(for items: [FileItem]) -> NSMenu? {
+        // Each lookup costs a LaunchServices query, so skip it for huge selections.
+        guard !items.isEmpty, items.count <= 50, !items.contains(where: \.isDirectory) else { return nil }
+        let workspace = NSWorkspace.shared
+        var apps = workspace.urlsForApplications(toOpen: items[0].url)
+        for item in items.dropFirst() {
+            let more = Set(workspace.urlsForApplications(toOpen: item.url))
+            apps = apps.filter(more.contains)
+        }
+        guard !apps.isEmpty else { return nil }
+        let menu = NSMenu()
+        let defaultApp = workspace.urlForApplication(toOpen: items[0].url)
+        for app in apps.prefix(30) {
+            var title = FileManager.default.displayName(atPath: app.path)
+            if app == defaultApp { title += " (default)" }
+            let item = menu.addItem(withTitle: title, action: #selector(openWith(_:)), keyEquivalent: "")
+            item.representedObject = app
+            item.target = self
+            let icon = workspace.icon(forFile: app.path)
+            icon.size = NSSize(width: 16, height: 16)
+            item.image = icon
+            if app == defaultApp { menu.insertItem(menu.items.removeLast(), at: 0) }
+        }
+        return menu
+    }
+
+    @objc private func openWith(_ sender: NSMenuItem) {
+        guard let app = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.open(selectedURLs, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    // MARK: - Quick filter
+
+    @objc func showFilter(_ sender: Any?) {
+        filterField.isHidden = false
+        view.window?.makeFirstResponder(filterField)
+    }
+
+    func clearFilter() {
+        guard !filterField.isHidden || !filterField.stringValue.isEmpty else { return }
+        let hadFocus = view.window?.firstResponder === filterField.currentEditor()
+        filterField.stringValue = ""
+        filterField.isHidden = true
+        applyFilter()
+        if hadFocus { focusTable() }
+    }
+
+    /// Substring match, or a glob if the text has wildcards. Case-insensitive.
+    private func filtered(_ items: [FileItem]) -> [FileItem] {
+        let text = filterField.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return items }
+        if text.contains(where: { "*?[".contains($0) }) {
+            return items.filter { fnmatch(text, $0.name, FNM_CASEFOLD) == 0 }
+        }
+        return items.filter { $0.name.localizedCaseInsensitiveContains(text) }
+    }
+
+    private func applyFilter() {
+        let selected = Set(selectedItems.map(\.name))
+        items = filtered(allItems)
+        table.reloadData()
+        table.selectRowIndexes(IndexSet(items.indices.filter { selected.contains(items[$0].name) }),
+                               byExtendingSelection: false)
+        updateStatus()
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if notification.object as? NSSearchField === filterField { applyFilter() }
+    }
+
+    // MARK: - Quick Look
+
+    @objc func toggleQuickLook(_ sender: Any?) {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
+            panel.orderOut(nil)
+        } else if !selectedURLs.isEmpty {
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+    }
+
     func contextMenu() -> NSMenu {
         let menu = NSMenu()
         let selected = selectedItems
@@ -676,7 +850,24 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         }
         if !selected.isEmpty {
             add("Open", #selector(openSelection(_:)))
+            if let openWith = openWithMenu(for: selected) {
+                let item = menu.addItem(withTitle: "Open With", action: nil, keyEquivalent: "")
+                item.submenu = openWith
+            }
             if selected.count == 1, selected[0].isPackage { add("Show Package Contents", #selector(showPackageContents(_:))) }
+            add("Quick Look", #selector(toggleQuickLook(_:)))
+            if let filetype = commonFiletype(selected), !filetype.actions.isEmpty {
+                menu.addItem(.separator())
+                let header = menu.addItem(withTitle: filetype.name, action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                for action in filetype.actions {
+                    let item = menu.addItem(withTitle: action.label, action: #selector(runFiletypeAction(_:)),
+                                            keyEquivalent: "")
+                    item.representedObject = CommandBox(action.command, action.run)
+                    item.toolTip = action.command
+                    item.indentationLevel = 1
+                }
+            }
             menu.addItem(.separator())
             add("Copy to Dest", #selector(MainWindowController.copyToDest(_:)))
             add("Move to Dest", #selector(MainWindowController.moveToDest(_:)))
@@ -740,5 +931,20 @@ final class FileTableView: NSTableView {
             deselectAll(nil)
         }
         return lister?.contextMenu()
+    }
+}
+
+extension ListerViewController: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { selectedURLs.count }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        selectedURLs[index] as NSURL
+    }
+
+    /// Arrow keys in the panel move the selection in the list.
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard event.type == .keyDown else { return false }
+        table.keyDown(with: event)
+        return true
     }
 }

@@ -34,5 +34,4 @@ enum Prefs {
     }
 
     static func lastPath(_ side: String) -> String? { defaults.string(forKey: "path.\(side)") }
-    static func setLastPath(_ path: String, _ side: String) { defaults.set(path, forKey: "path.\(side)") }
 }
