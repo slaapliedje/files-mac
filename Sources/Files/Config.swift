@@ -291,7 +291,7 @@ enum ConfigStore {
 # key = "F5", "shift+F8", "cmd+e", "ctrl+alt+x", "cmd+shift+return", ...
 #
 # Built-ins:
-#   Copy  Move  CopyAs  MoveAs  Rename  MakeDir  Trash  Delete  Open  CopyPath
+#   Copy  Move  CopyAs  MoveAs  Rename  MakeDir  Trash  Delete  Open  View  CopyPath
 #   Properties  Terminal  TerminalPane  Swap  SameDir  Refresh  ToggleHidden  Parent  Home
 #   Compare (colour both listers, select what's new/newer)  Sync (recursive, with preview)
 #   Connect [host:path | smb://host/share]  (no argument asks)  Eject
@@ -366,9 +366,10 @@ right = "Sync"
 key = "F9"
 
 [[button]]
-label = "Size"
-command = "du -sh {F}"
-run = "output"
+label = "View"
+command = "View"          # open in View (viewer/), which steps through the folder
+right = "Properties"
+key = "shift+F3"
 
 [[button]]
 label = "Edit"

@@ -77,7 +77,10 @@ The first matching filetype wins. Each can set:
 | Images | — | convert to JPEG into DEST, image info |
 
 The context menu also has **Open With** (every app that can open the
-selection) and **Quick Look**.
+selection), **Quick Look** and **View**, which opens the files in
+[View](../viewer/). The View button (⇧F3, ⌥⌘Y) does the same, and
+right-clicking it shows Properties. To make View what double-click does for a
+kind of file, give its filetype `open = "View"`.
 
 ## Archives as folders
 
@@ -90,7 +93,7 @@ LHA/LZH.
 Archives are **read-only**:
 - **Copying out:** F5, Copy As and drag-out extract, with progress, Cancel and the
   usual conflict prompts.
-- **Using entries:** Open, Quick Look, Open With, ⌘C and shell commands work on
+- **Using entries:** Open, Quick Look, View, Open With, ⌘C and shell commands work on
   extracted copies in `~/Library/Caches/org.mmga.Files`. That cache is cleared at
   launch, and edits to those copies are *not* written back into the archive.
 - **Writing:** move, rename, delete, new folder and paste inside an archive are
@@ -247,6 +250,7 @@ Files. The exception is the key that toggles the pane.
 | ⌘H, ⇧⌘. | Show/hide hidden files, everywhere |
 | F2 | Rename inline (Esc cancels) |
 | F3 | Edit selected files with `$EDITOR` in the terminal pane |
+| ⇧F3, ⌥⌘Y | View the selected files in [View](../viewer/) (archive entries and remote files too) |
 | F4, ⌃\` | Toggle the embedded terminal |
 | ⇧F4 | Open the external terminal here (`[general] terminal` in the config) |
 | F5 / F6 | Copy / move SOURCE selection → DEST (right-click the button for Copy As / Move As) |

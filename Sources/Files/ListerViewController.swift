@@ -402,6 +402,26 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         open(selected.filter { !$0.isDirectory }, using: \.open)
     }
 
+    /// Opens the selected files in View (archive entries and remote files as
+    /// local copies). View steps through the rest of the folder by itself.
+    @objc func viewSelection(_ sender: Any? = nil) {
+        let files = selectedItems.filter { !$0.isDirectory }.map(\.url)
+        guard !files.isEmpty else { return NSSound.beep() }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.mmga.View") else {
+            let alert = NSAlert()
+            alert.messageText = "View isn't installed"
+            alert.informativeText = "Run viewer/scripts/install.sh to install it."
+            alert.runModal()
+            return
+        }
+        withRealURLs(files) { urls in
+            let configuration = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: configuration) { _, error in
+                if let error { DispatchQueue.main.async { NSAlert(error: error).runModal() } }
+            }
+        }
+    }
+
     private func isBrowsableArchive(_ item: FileItem) -> Bool {
         Config.current.archivesAsFolders && directory.isFileURL && archiveLocation == nil && ArchiveSupport.isArchive(item.url)
     }
@@ -1207,6 +1227,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             }
             if selected.count == 1, selected[0].isPackage { add("Show Package Contents", #selector(showPackageContents(_:))) }
             add("Quick Look", #selector(toggleQuickLook(_:)))
+            if selected.contains(where: { !$0.isDirectory }) { add("View", #selector(viewSelection(_:))) }
             if selected.contains(where: { $0.cloud == .notDownloaded }) { add("Download Now", #selector(downloadNow(_:))) }
             if selected.contains(where: { $0.cloud == .downloaded }) { add("Remove Download", #selector(removeDownload(_:))) }
             if let filetype = commonFiletype(selected), !filetype.actions.isEmpty {
