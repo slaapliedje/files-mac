@@ -1,5 +1,6 @@
 import AppKit
 
+ClaudeIntegration.runHookIfRequested()
 Askpass.runIfRequested()
 
 let app = NSApplication.shared

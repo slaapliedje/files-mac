@@ -89,6 +89,8 @@ extension MainWindowController {
         "properties": { w, _ in w.source.showProperties(nil) },
         "terminal": { w, _ in w.openTerminal(nil) },
         "terminalpane": { w, _ in w.toggleTerminal(nil) },
+        "claude": { w, _ in w.askClaude(nil) },
+        "newtab": { w, _ in w.newTerminalTab(nil) },
         "swap": { w, _ in w.swapListers(nil) },
         "compare": { w, _ in w.compareListers(nil) },
         "eject": { w, _ in w.ejectVolume(nil) },

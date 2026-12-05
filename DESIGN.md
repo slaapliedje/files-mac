@@ -64,11 +64,25 @@ baseline behaviour rather than options.
 7. ✅ **v0.7.** NAS and network: SMB/AFP/NFS mounting through NetFS, Bonjour
    discovery, Volumes and Eject, cloud-folder download state (Synology Drive
    and others), and permanent delete on shares (aware of `#recycle`).
-8. **Next.** Synology DSM API: browse and restore from the recycle bin, share
+8. ✅ **v0.8.** Terminal pane for AI work, after iTerm2: tabs; Claude Code
+   status per tab (working / needs you / done) from its output or, if you
+   install them, Claude Code hooks reporting over a socket; notifications,
+   Dock badge; Ask Claude with the selection as @-references; ⌘-click paths
+   and links; dropped files typed as paths; Shift-Return newlines; zsh/bash
+   prompt marks (OSC 133) for prompt jumping and copying the last output.
+9. **Next.** Synology DSM API: browse and restore from the recycle bin, share
    links, and server-side copy/move.
-9. **Later.** Sync to and from servers, icon view, and an optional "set as
+10. **Later.** Sync to and from servers, icon view, and an optional "set as
    default folder handler".
 
 ## Decisions
+
+- **Terminal signals.** SwiftTerm parses output on a background thread and
+  offers `observeOscEvents` to watch OSC sequences without changing how it
+  handles them; Files uses that for OSC 9/777/99/133 and overrides `bell`.
+  Claude is spotted by the foreground process group of each tab's pty.
+- **Hooks only on request.** Files never edits `~/.claude/settings.json` by
+  itself. The installer merges its hooks in, backs the file up, and removes
+  only its own entries.
 
 - v0.1 is list (name-mode) only. Icon listers can come later.

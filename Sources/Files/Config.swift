@@ -27,6 +27,9 @@ struct Config {
     var foldersFirst = true
     var terminalFollows = true
     var archivesAsFolders = true
+    var optionAsMeta = true
+    var shellIntegration = true
+    var claudeCommand = "claude"
     var bankColumns = 8
     var buttons: [Command] = []
     var hotkeys: [Command] = []
@@ -72,6 +75,9 @@ struct Config {
         foldersFirst = general["folders_first"] as? Bool ?? foldersFirst
         terminalFollows = general["terminal_follows"] as? Bool ?? terminalFollows
         archivesAsFolders = general["archives_as_folders"] as? Bool ?? archivesAsFolders
+        optionAsMeta = general["option_as_meta"] as? Bool ?? optionAsMeta
+        shellIntegration = general["shell_integration"] as? Bool ?? shellIntegration
+        claudeCommand = general["claude_command"] as? String ?? claudeCommand
         bankColumns = max(1, (root["bank"] as? [String: Any])?["columns"] as? Int ?? bankColumns)
         buttons = try Self.commands(root["button"], table: "button")
         hotkeys = try Self.commands(root["hotkey"], table: "hotkey")
@@ -297,11 +303,15 @@ enum ConfigStore {
 #   Connect [host:path | smb://host/share]  (no argument asks)  Eject
 #   Download  Evict  (cloud folders: download now / remove download)
 #   Go <path>  Select <glob;glob>  Deselect <glob>  SelectAll  SelectNone  Invert
+#   Claude (selection as @-references in Claude Code, in the terminal pane)  NewTab
 
 [general]
 terminal = "Terminal"     # app for the Terminal command: "Ghostty", "iTerm", "kitty", ...
 folders_first = true
 terminal_follows = true   # embedded terminal and SOURCE lister follow each other's cd
+option_as_meta = true     # Option is Meta in the terminal (false: Option types special characters)
+shell_integration = true  # prompt marks in the terminal: jump between prompts, copy last output
+claude_command = "claude" # what Ask Claude (shift+cmd+A) starts
 archives_as_folders = true  # Return/double-click goes into zip, tar, 7z, iso, ... (read-only)
 
 [bank]

@@ -38,7 +38,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
-        window.terminalView = terminalPane.terminal
 
         listers.forEach { $0.host = self }
         window.contentView = buildContent()
@@ -55,10 +54,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         bank.onRun = { [weak self] command, mode in self?.run(command, mode: mode) }
         terminalPane.onDirectoryChange = { [weak self] url in
             guard let self, self.activeLister.remote == nil,
-                  TerminalPane.realPath(self.activeLister.directory.path) != url.path else { return }
+                  TerminalSession.realPath(self.activeLister.directory.path) != url.path else { return }
             self.activeLister.navigate(to: url)
         }
         terminalPane.onExit = { [weak self] in self?.hideTerminal() }
+        terminalPane.onOpenPath = { [weak self] url, line in self?.openFromTerminal(url, line: line) }
         NotificationCenter.default.addObserver(forName: ConfigStore.changed, object: nil, queue: .main) { [weak self] _ in
             self?.bank.rebuild()
         }
@@ -210,6 +210,149 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         if focus { window?.makeFirstResponder(terminalPane.terminal) }
     }
 
+    // MARK: - Terminal tabs, prompts and Claude
+
+    private var terminalDirectory: URL {
+        activeLister.remote == nil ? activeLister.realDirectory : URL(fileURLWithPath: NSHomeDirectory())
+    }
+
+    @objc func newTerminalTab(_ sender: Any?) {
+        if terminalPane.isHidden { showTerminal(focus: true) }
+        terminalPane.newTab(in: terminalDirectory)
+    }
+
+    @objc func closeTerminalTab(_ sender: Any?) {
+        guard let session = terminalPane.selected else { return NSSound.beep() }
+        if session.isIdle || !session.isRunning || terminalPane.confirmClose(session) { terminalPane.close(session) }
+    }
+
+    @objc func nextTerminalTab(_ sender: Any?) { terminalPane.selectNext(1) }
+    @objc func previousTerminalTab(_ sender: Any?) { terminalPane.selectNext(-1) }
+
+    @objc func previousPrompt(_ sender: Any?) {
+        let view = terminalPane.terminal
+        guard let row = view.previousSemanticPromptRow() else { return NSSound.beep() }
+        view.scrollTo(row: row)
+    }
+
+    @objc func nextPrompt(_ sender: Any?) {
+        let view = terminalPane.terminal
+        guard let row = view.nextSemanticPromptRow() else { return NSSound.beep() }
+        view.scrollTo(row: row)
+    }
+
+    @objc func copyLastOutput(_ sender: Any?) {
+        let text = terminalPane.terminal.lastOutput
+        guard !text.isEmpty else {
+            let alert = NSAlert()
+            alert.messageText = "No command output yet"
+            alert.informativeText = Config.current.shellIntegration
+                ? "Run a command in the terminal first. (This needs prompt marks, which Files adds for zsh and bash.)"
+                : "Turn on shell_integration in the config for this."
+            alert.runModal()
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Puts the selected files in front of Claude Code as @-references: in the tab
+    /// already running it, or in a new `claude` started in SOURCE's folder.
+    @objc func askClaude(_ sender: Any?) {
+        let urls = activeLister.selectedURLs
+        guard urls.allSatisfy({ !VirtualFiles.isVirtual($0) }) else {
+            return activeLister.withRealURLs(urls) { [weak self] real in self?.sendToClaude(real) }
+        }
+        sendToClaude(urls)
+    }
+
+    private func sendToClaude(_ urls: [URL]) {
+        showTerminal(focus: true)
+        if let session = terminalPane.claudeSession {
+            terminalPane.select(session)
+            session.insert(claudeReferences(urls, from: session.currentDirectory))
+            return
+        }
+        let directory = terminalDirectory
+        let session = terminalPane.selected.flatMap { $0.isIdle ? $0 : nil } ?? terminalPane.newTab(in: directory)
+        terminalPane.select(session)
+        _ = session.run(Config.current.claudeCommand, in: directory)
+        guard !urls.isEmpty else { return }
+        // Wait for Claude to start and settle, then type the references.
+        var waited = 0.0
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self, weak session] timer in
+            MainActor.assumeIsolated {
+                waited += 0.5
+                guard let self, let session else { return timer.invalidate() }
+                session.poll()
+                if session.agentForeground, waited >= 2.5 {
+                    timer.invalidate()
+                    session.insert(self.claudeReferences(urls, from: directory.path))
+                } else if waited > 20 {
+                    timer.invalidate()
+                }
+            }
+        }
+    }
+
+    private func claudeReferences(_ urls: [URL], from directory: String?) -> String {
+        let base = directory.map { TerminalSession.realPath($0) + "/" }
+        return urls.map { url -> String in
+            var path = TerminalSession.realPath(url.path)
+            if let base, path.hasPrefix(base) { path = String(path.dropFirst(base.count)) }
+            if url.hasDirectoryPath && !path.hasSuffix("/") { path += "/" }
+            return path.contains(" ") ? "@\"\(path)\"" : "@\(path)"
+        }.joined(separator: " ") + " "
+    }
+
+    /// ⌘-click on a path in the terminal: folders open in SOURCE, files in View
+    /// (or their default app), and the file is selected in SOURCE.
+    private func openFromTerminal(_ url: URL, line: Int?) {
+        var isDirectory: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        if isDirectory.boolValue {
+            activeLister.navigate(to: url)
+            return
+        }
+        activeLister.navigate(to: url.deletingLastPathComponent(), select: url.lastPathComponent)
+        if let view = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.mmga.View") {
+            NSWorkspace.shared.open([url], withApplicationAt: view, configuration: NSWorkspace.OpenConfiguration())
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc func installClaudeIntegration(_ sender: Any?) {
+        let installing = !ClaudeIntegration.isInstalled
+        let alert = NSAlert()
+        if installing {
+            alert.messageText = "Install the Claude Code integration?"
+            alert.informativeText = """
+            Files adds hooks to \(ClaudeIntegration.settingsURL.path) so Claude Code tells it exactly when it's \
+            working, waiting for you or done. Your other settings stay as they are, and the file is backed up first.
+
+            The hooks run Files with --claude-hook. Outside Files' terminal they do nothing.
+            """
+            alert.addButton(withTitle: "Install")
+        } else {
+            alert.messageText = "Remove the Claude Code integration?"
+            alert.informativeText = "Files takes its hooks out of \(ClaudeIntegration.settingsURL.path), backing it up first."
+            alert.addButton(withTitle: "Remove")
+        }
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let backup = try ClaudeIntegration.setInstalled(installing)
+            let done = NSAlert()
+            done.messageText = installing ? "Claude Code integration installed" : "Claude Code integration removed"
+            done.informativeText = (installing ? "Claude sessions started from now on report their status. " : "")
+                + (backup.map { "Backup: \($0.path)" } ?? "")
+            done.runModal()
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
     func hideTerminal() {
         NotificationCenter.default.post(name: Session.changed, object: nil)
         terminalPane.isHidden = true
@@ -326,10 +469,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
 /// terminal, such as mc or htop, instead of firing menu shortcuts. The one
 /// exception is the key that toggles the pane.
 final class MainWindow: NSWindow {
-    weak var terminalView: NSView?
-
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard let terminalView, firstResponder === terminalView,
+        guard let terminalView = firstResponder as? FilesTerminalView,
               !event.modifierFlags.contains(.command), !togglesTerminal(event) else {
             return super.performKeyEquivalent(with: event)
         }

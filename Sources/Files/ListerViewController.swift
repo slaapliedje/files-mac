@@ -1228,6 +1228,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             if selected.count == 1, selected[0].isPackage { add("Show Package Contents", #selector(showPackageContents(_:))) }
             add("Quick Look", #selector(toggleQuickLook(_:)))
             if selected.contains(where: { !$0.isDirectory }) { add("View", #selector(viewSelection(_:))) }
+            menu.addItem(withTitle: "Ask Claude", action: #selector(MainWindowController.askClaude(_:)), keyEquivalent: "")
             if selected.contains(where: { $0.cloud == .notDownloaded }) { add("Download Now", #selector(downloadNow(_:))) }
             if selected.contains(where: { $0.cloud == .downloaded }) { add("Remove Download", #selector(removeDownload(_:))) }
             if let filetype = commonFiletype(selected), !filetype.actions.isEmpty {

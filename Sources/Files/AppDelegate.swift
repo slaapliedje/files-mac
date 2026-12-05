@@ -298,6 +298,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             item("Compare SOURCE and DEST", #selector(W.compareListers(_:))),
             item("Sync SOURCE to DEST…", #selector(W.openSync(_:))),
         ])
+        let down = String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+        submenu("Terminal", [
+            item("Show Terminal Pane", #selector(W.toggleTerminal(_:)), "`", .control),
+            item("New Tab", #selector(W.newTerminalTab(_:)), "t"),
+            item("Close Tab", #selector(W.closeTerminalTab(_:)), "w", [.command, .shift]),
+            item("Next Tab", #selector(W.nextTerminalTab(_:)), "]", [.command, .shift]),
+            item("Previous Tab", #selector(W.previousTerminalTab(_:)), "[", [.command, .shift]),
+            sep(),
+            item("Ask Claude About Selection", #selector(W.askClaude(_:)), "a", [.command, .shift]),
+            sep(),
+            item("Previous Prompt", #selector(W.previousPrompt(_:)), String(Character(UnicodeScalar(NSUpArrowFunctionKey)!)), [.command, .option]),
+            item("Next Prompt", #selector(W.nextPrompt(_:)), down, [.command, .option]),
+            item("Copy Output of Last Command", #selector(W.copyLastOutput(_:)), "c", [.command, .option, .shift]),
+            sep(),
+            item("Claude Code Integration…", #selector(W.installClaudeIntegration(_:))),
+        ])
         submenu("Go", [
             item("Back", #selector(L.goBack(_:)), "["),
             item("Forward", #selector(L.goForward(_:)), "]"),

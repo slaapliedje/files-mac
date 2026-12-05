@@ -1,7 +1,7 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.7**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.8**.
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -238,6 +238,39 @@ Turn this off with `terminal_follows = false`. When the terminal has focus,
 F-keys and ⌃-combos go to the program running in it (mc, htop and so on), not to
 Files. The exception is the key that toggles the pane.
 
+The pane has **tabs**: ⌘T opens one, ⇧⌘W closes it, ⇧⌘] / ⇧⌘[ switch,
+middle-click a tab to close it. Everything below is in the **Terminal** menu.
+
+### Working with Claude Code
+
+- **Status in the tab.** A tab running Claude Code shows whether it's
+  working (◐), needs you (● with the question in the tooltip) or is done (✓).
+- **Alerts.** When a tab needs you and you're not looking at it (another app is
+  in front, or another tab is selected), Files posts a notification, badges the
+  Dock icon and bounces it. Clicking the notification brings up that tab. This
+  works for anything that rings the bell or sends OSC 9, 777 or 99
+  notifications, not only Claude. Progress reports (OSC 9;4) show as a bar.
+- **Exact status.** Out of the box Files reads Claude's state from its output.
+  **Terminal → Claude Code Integration…** adds hooks to
+  `~/.claude/settings.json` (backed up first, your other settings kept) so
+  Claude reports working, waiting and done exactly, as iTerm2's integration
+  does. The same menu item removes them. The hooks run Files with
+  `--claude-hook`, which does nothing outside Files' terminal.
+- **Ask Claude (⇧⌘A, or right-click → Ask Claude).** Types the selected files
+  as `@`-references into the tab where Claude is running, or starts
+  `claude` in SOURCE's folder first (`claude_command` in the config).
+- **Drag files** from a lister (or Finder) into the terminal to type their
+  quoted paths.
+- **⌘-click a path** that Claude or a compiler printed (`src/main.swift:42`
+  included) to open it in View and select it in SOURCE; folders open in
+  SOURCE. ⌘-click a link to open it in the browser.
+- **Shift-Return** starts a new line in Claude's prompt.
+- **Prompt marks.** Files adds iTerm2/VS Code style shell integration for zsh
+  and bash (your own startup files still run first), so ⌥⌘↑ / ⌥⌘↓ jump between
+  prompts and ⇧⌥⌘C copies the output of the last command. Turn it off with
+  `shell_integration = false`. Option acts as Meta; `option_as_meta = false`
+  makes it type special characters instead.
+
 ## Keys
 
 | Key | Action |
@@ -252,6 +285,9 @@ Files. The exception is the key that toggles the pane.
 | F3 | Edit selected files with `$EDITOR` in the terminal pane |
 | ⇧F3, ⌥⌘Y | View the selected files in [View](../viewer/) (archive entries and remote files too) |
 | F4, ⌃\` | Toggle the embedded terminal |
+| ⌘T, ⇧⌘W, ⇧⌘] / ⇧⌘[ | New terminal tab, close it, next / previous tab |
+| ⇧⌘A | Ask Claude about the selection (in the terminal pane) |
+| ⌥⌘↑ / ⌥⌘↓, ⇧⌥⌘C | Previous / next prompt, copy the last command's output |
 | ⇧F4 | Open the external terminal here (`[general] terminal` in the config) |
 | F5 / F6 | Copy / move SOURCE selection → DEST (right-click the button for Copy As / Move As) |
 | F7, ⇧⌘N | New folder |
