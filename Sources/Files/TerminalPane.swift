@@ -29,6 +29,31 @@ final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    // SwiftTerm starts with the dynamic text colours, but turns the background into
+    // a fixed colour before the view is in a window (so in light mode), while text
+    // is drawn in the window's appearance: white on white in dark mode. Resolve
+    // both for the actual appearance, and again whenever it changes.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        var foreground = NSColor.black, background = NSColor.white
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            foreground = NSColor.textColor.usingColorSpace(.sRGB) ?? foreground
+            background = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? background
+        }
+        terminal.nativeForegroundColor = foreground
+        terminal.nativeBackgroundColor = background
+        terminal.needsDisplay = true
+    }
+
     var isRunning: Bool { terminal.process?.running ?? false }
 
     func start(in directory: URL) {

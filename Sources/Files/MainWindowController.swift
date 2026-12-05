@@ -191,8 +191,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         if terminalPane.isHidden {
             NotificationCenter.default.post(name: Session.changed, object: nil)
             terminalPane.isHidden = false
-            let height = outerSplit.bounds.height
-            outerSplit.setPosition(height - min(260, height * 0.4), ofDividerAt: 0)
+            // setPosition right after unhiding can leave both panes 0 high (a blank
+            // window), so give the two subviews their heights directly.
+            outerSplit.layoutSubtreeIfNeeded()
+            let total = outerSplit.bounds.height - outerSplit.dividerThickness
+            let terminalHeight = max(80, min(260, total * 0.4))
+            let width = outerSplit.bounds.width
+            outerSplit.arrangedSubviews[0].frame = NSRect(x: 0, y: 0, width: width, height: total - terminalHeight)
+            terminalPane.frame = NSRect(x: 0, y: total - terminalHeight + outerSplit.dividerThickness,
+                                        width: width, height: terminalHeight)
+            outerSplit.adjustSubviews()
         }
         if terminalPane.isRunning {
             if activeLister.remote == nil { terminalPane.follow(activeLister.realDirectory) }
