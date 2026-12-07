@@ -10,6 +10,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         NetworkBrowser.shared.start()
         ConfigStore.start()
         NSApp.mainMenu = buildMenu()
+        // files --compare LEFT RIGHT: just the compare window, no listers or session.
+        let arguments = CommandLine.arguments
+        if let i = arguments.firstIndex(of: "--compare"), arguments.count > i + 2 {
+            let url = { (path: String) in URL(fileURLWithPath: (path as NSString).expandingTildeInPath) }
+            FileCompareWindowController.compare(url(arguments[i + 1]), url(arguments[i + 2]))
+            NSApp.activate()
+            if let script = ProcessInfo.processInfo.environment["MMGA_COMPARE_TEST"] {   // for testing
+                FileCompareWindowController.runTest(script)
+            }
+            return
+        }
         NotificationCenter.default.addObserver(forName: ConfigStore.changed, object: nil, queue: .main) { [weak self] _ in
             self?.rebuildCommandsMenu()
         }

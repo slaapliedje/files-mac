@@ -42,6 +42,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     private var loadError: String?
 
     private let badge = NSTextField(labelWithString: "")
+    private var header = NSStackView()
     private let pathBar = PathBar()
     let table = FileTableView()
     private let statusLabel = NSTextField(labelWithString: "")
@@ -79,7 +80,14 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
     override func loadView() {
         let root = ListerRootView()
-        root.onMouseDown = { [weak self] in self?.focusTable() }
+        root.onMouseDown = { [weak self] hit in
+            guard let self else { return }
+            // Opus style: only the badge or the bare header makes this lister
+            // SOURCE; anywhere else just gives it the keyboard.
+            if hit === self.badge || hit === self.header { self.makeSource() }
+            self.focusTable()
+        }
+        badge.toolTip = "Click to make this lister SOURCE (Tab swaps)"
 
         badge.font = .systemFont(ofSize: 10, weight: .bold)
         badge.alignment = .center
@@ -93,12 +101,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
 
         pathBar.onNavigate = { [weak self] text in self?.go(toTyped: text) }
         pathBar.onFinish = { [weak self] in self?.focusTable() }
-        pathBar.onBeginEditing = { [weak self] in
-            guard let self else { return }
-            self.host?.listerDidBecomeActive(self)
-        }
-
-        let header = NSStackView(views: [badge, back, forward, up, pathBar])
+        header = NSStackView(views: [badge, back, forward, up, pathBar])
         header.spacing = 4
         header.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
 
@@ -219,7 +222,14 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         view.window?.makeFirstResponder(table)
     }
 
+    /// The table got the keyboard. Browsing or selecting in DEST leaves it DEST
+    /// (only the badge, the header or Tab swap sides), but a lister that's
+    /// neither, such as one in another window, takes over as SOURCE.
     func didBecomeActive() {
+        if role == .off { makeSource() }
+    }
+
+    func makeSource() {
         host?.listerDidBecomeActive(self)
     }
 
@@ -399,6 +409,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
             navigate(to: selected[0].url)
             return
         }
+        makeSource()   // opening a file acts from its folder ({s} and friends)
         open(selected.filter { !$0.isDirectory }, using: \.open)
     }
 
@@ -1267,14 +1278,16 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
     }
 }
 
-/// Clicking anywhere in a lister (header, footer, empty space) makes it SOURCE.
+/// Reports clicks on a lister's chrome (header, footer, empty space) with the
+/// view that was hit; text fields and the table handle their own clicks.
 final class ListerRootView: NSView {
-    var onMouseDown: (() -> Void)?
+    var onMouseDown: ((NSView) -> Void)?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        if hit != nil, let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .rightMouseDown {
-            if !(hit is NSTextView || hit is NSTextField || hit is NSTableView) { onMouseDown?() }
+        if let hit, let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .rightMouseDown {
+            let editable = (hit as? NSTextField)?.isEditable == true
+            if !(hit is NSTextView || editable || hit is NSTableView) { onMouseDown?(hit) }
         }
         return hit
     }

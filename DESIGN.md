@@ -70,9 +70,14 @@ baseline behaviour rather than options.
    Dock badge; Ask Claude with the selection as @-references; ⌘-click paths
    and links; dropped files typed as paths; Shift-Return newlines; zsh/bash
    prompt marks (OSC 133) for prompt jumping and copying the last output.
-9. **Next.** Synology DSM API: browse and restore from the recycle bin, share
+9. ✅ **v0.9.** Parity with Files for the Atari: a side-by-side file compare
+   window (text lined up line by line, or hex; copy differences across,
+   undo, save with the old version in the Trash, Edit in your text editor,
+   report), and Opus-style SOURCE/DEST that only the badge, the header or
+   Tab swap.
+10. **Next.** Synology DSM API: browse and restore from the recycle bin, share
    links, and server-side copy/move.
-10. **Later.** Sync to and from servers, icon view, and an optional "set as
+11. **Later.** Sync to and from servers, icon view, and an optional "set as
    default folder handler".
 
 ## Decisions

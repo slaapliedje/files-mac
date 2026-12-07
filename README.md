@@ -13,14 +13,17 @@ System Settings → Privacy & Security → **Full Disk Access**.
 
 ## How it works
 
-Every lister has a badge. The lister you last clicked or tabbed into is
-**SOURCE** (blue), the one before it is **DEST** (orange), and any others are
-**OFF**. Commands act on the SOURCE selection, and F5/F6 copy or move it into
-DEST.
+Every lister has a badge: **SOURCE** (blue), **DEST** (orange) or **OFF**.
+Buttons and F-keys act on the SOURCE selection, and F5/F6 copy or move it into
+DEST. As in Opus, only **clicking the badge** (or the empty part of a lister's
+header) or **Tab** swaps SOURCE and DEST. You can browse, scroll and select in
+DEST and it stays DEST. Menu commands and keys such as ⌫ act on the lister
+you're typing in. Opening a file makes its lister SOURCE, and so does clicking
+into an OFF lister.
 
-As in Opus, this works **across windows**. Open a single-lister window (⌥⌘N),
-click a lister in your main window, then click the new window, and F5 copies
-between the two windows. ⌘N opens another dual-lister window.
+As in Opus, this works **across windows**. Open a single-lister window (⌥⌘N)
+and click into it: it becomes SOURCE, your main window's SOURCE becomes DEST,
+and F5 copies between the two windows. ⌘N opens another dual-lister window.
 
 The open windows, their folders and whether their terminal is open are saved
 continuously and restored at launch. **Layouts → Save Layout…** (⌘S) stores the
@@ -111,8 +114,10 @@ too.
 
 ## Compare and sync
 
-**Compare** (F9) checks SOURCE against DEST by name, size and date, and colours
-both listers until they next reload:
+**Compare** (F9) on two selected files (both in SOURCE, or one in SOURCE and
+one in DEST) opens them side by side; see *Comparing files* below. Otherwise it
+checks SOURCE against DEST by name, size and date, and colours both listers
+until they next reload:
 
 | Colour | Meaning |
 |---|---|
@@ -145,6 +150,34 @@ Each file is copied next to its target and then renamed over it, so an
 interrupted sync never leaves a half-written file. Dates are preserved, so
 syncing again finds nothing to do. Sync asks first before trashing anything or
 replacing a newer file with an older one.
+
+### Comparing files
+
+Text files are compared line by line with the lines lined up, as in Total
+Commander's Compare. A changed line has its line number in bold and the part
+that differs marked in red; a line that's only in one file faces a hatched gap.
+Anything else (or **Hex**) is shown as hex and text, 16 bytes a row (8 in a
+narrow window), with each differing byte marked. The bar between the two sides
+marks the rows that differ and, in the accent colour, the current difference.
+Identical files just say so.
+
+| Button | Key | |
+|---|---|---|
+| First / Prev / Next / Last | P / N | Go to a difference |
+| ◀ Copy / Copy ▶ | < / > | Copy the current difference to the left / right file |
+| Undo | U, ⌘Z | Undo the last copy (⇧⌘Z redoes) |
+| Save | S, ⌘S | Save the changed files, with their own line ends and encoding. The old versions go to the Trash |
+| Edit | E | Open the active file in your text editor (the app set to open plain text files) |
+| Hex / Text | H | Switch views |
+| Report | R | Save the differences as a text file |
+| | Tab | Make the other side active (or click it) |
+| | Esc, Q | Close (asks to save) |
+
+Copying works on text files, in the text view. When you come back from your
+editor, a file that changed on disk is reloaded; if you'd copied anything into
+it, Files asks first. Arrows, Page Up/Down and Home/End scroll; ← → or a
+sideways swipe scroll long lines. From a terminal, `open -na Files --args --compare A B`
+opens just a compare window.
 
 ## NAS, network shares and cloud folders
 
@@ -278,7 +311,7 @@ middle-click a tab to close it. Everything below is in the **Terminal** menu.
 | Return, ⌘↓, double-click | Open: enter a folder, or open a file with its default app |
 | ⌫, ⌘↑, ⌥↑ | Parent folder (keeps the folder you came from selected) |
 | ⌥← / ⌥→, ⌘[ / ⌘] | Back / forward |
-| Tab | Switch to the other lister |
+| Tab | Switch to the other lister and make it SOURCE |
 | ⌘L, ⇧⌘G | Edit the path (`~`, relative paths, Tab completion, Esc cancels) |
 | ⌘H, ⇧⌘. | Show/hide hidden files, everywhere |
 | F2 | Rename inline (Esc cancels) |
@@ -302,7 +335,7 @@ middle-click a tab to close it. Everything below is in the **Terminal** menu.
 | ⌘X / ⌘C / ⌘V | Cut / copy / paste files (interoperates with Finder) |
 | ⌥Return, right-click → Properties… | Size, contents, dates and permissions of the selection (or the folder, if nothing's selected) |
 | ⌥⌘C | Copy the full path(s) as text |
-| F9 / ⇧F9 | Compare SOURCE and DEST / open the Sync window |
+| F9 / ⇧F9 | Compare SOURCE and DEST (or two selected files) / open the Sync window |
 | ⌘K | Connect to a server: `smb://`, `afp://`, `nfs://` or SFTP |
 | ⌘E | Eject SOURCE's volume |
 | ⌘U | Swap the two listers' folders |

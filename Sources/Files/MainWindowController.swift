@@ -169,6 +169,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSSplitV
         guard let target else { return NSSound.beep() }
         target.view.window?.makeKeyAndOrderFront(nil)
         target.focusTable()
+        target.makeSource()
     }
 
     func runCommand(_ command: String, mode: Config.RunMode, selection: [URL], target: URL?) {

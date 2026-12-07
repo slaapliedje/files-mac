@@ -4,6 +4,12 @@ extension MainWindowController {
     /// Colours both listers by how their items compare, and selects what's new
     /// or newer on each side so F5 copies the difference across.
     @objc func compareListers(_ sender: Any?) {
+        if let (left, right) = filesToCompare() {
+            guard left.isFileURL, right.isFileURL else {
+                return readOnlyAlert("Comparing files works on local files", "Copy the files here first (F5).")
+            }
+            return FileCompareWindowController.compare(left, right)
+        }
         guard let dest else { return NSSound.beep() }
         let source = self.source
         let (left, right) = (source.allItems, dest.allItems)
@@ -22,6 +28,21 @@ extension MainWindowController {
                 dest.showComparison(marks.right, selecting: picks(marks.right))
             }
         }
+    }
+
+    /// Two files selected in SOURCE, or one in SOURCE and one in DEST: Compare
+    /// opens them side by side instead of comparing the folders.
+    private func filesToCompare() -> (URL, URL)? {
+        func files(_ lister: ListerViewController?) -> [URL]? {
+            guard let lister, lister.archiveLocation == nil else { return nil }
+            let selected = lister.selectedItems
+            guard selected.allSatisfy({ !$0.isDirectory }) else { return nil }
+            return selected.map(\.url)
+        }
+        guard let here = files(source) else { return nil }
+        if here.count == 2 { return (here[0], here[1]) }
+        if here.count == 1, let there = files(dest), there.count == 1 { return (here[0], there[0]) }
+        return nil
     }
 
     @objc func openSync(_ sender: Any?) {
