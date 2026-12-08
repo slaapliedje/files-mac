@@ -36,7 +36,7 @@ baseline behaviour rather than options.
 | Hidden files, `/` | One global hidden-files toggle (⌘H), `/` and `/usr` reachable like any other folder, and view settings are global rather than per folder |
 | Speed | `getattrlistbulk` directory reads, a lazily populated AppKit `NSTableView`, FSEvents live refresh, and no `.DS_Store` writing |
 | Terminal | F4 toggles an embedded terminal pane (SwiftTerm) that follows the SOURCE lister and vice versa; ⇧F4 opens your terminal app at `{s}` |
-| Middle-click | Opens a folder in a new lister, and works alongside [primary-selection](../primary-selection/) |
+| Middle-click | Opens a folder in a new lister, and works alongside an X11-style PRIMARY selection helper |
 
 ## Tech
 

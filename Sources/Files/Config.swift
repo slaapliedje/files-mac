@@ -377,7 +377,7 @@ key = "F9"
 
 [[button]]
 label = "View"
-command = "View"          # open in View (viewer/), which steps through the folder
+command = "View"          # open in View (separate app), which steps through the folder
 right = "Properties"
 key = "shift+F3"
 

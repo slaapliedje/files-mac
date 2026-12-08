@@ -1,7 +1,8 @@
 # Files
 
 A dual-lister file manager in the style of Directory Opus Magellan. See
-[DESIGN.md](DESIGN.md) for the full plan. This is **v0.8**.
+[DESIGN.md](DESIGN.md) for the full plan. This is **v0.9**. It keeps feature parity with
+[Files for the Atari](https://github.com/slaapliedje/atari-files).
 
 ```sh
 ./scripts/install.sh            # build and install to ~/Applications
@@ -81,7 +82,7 @@ The first matching filetype wins. Each can set:
 
 The context menu also has **Open With** (every app that can open the
 selection), **Quick Look** and **View**, which opens the files in
-[View](../viewer/). The View button (⇧F3, ⌥⌘Y) does the same, and
+View, a separate MultiView-style viewer app that goes with Files. The View button (⇧F3, ⌥⌘Y) does the same, and
 right-clicking it shows Properties. To make View what double-click does for a
 kind of file, give its filetype `open = "View"`.
 
@@ -316,7 +317,7 @@ middle-click a tab to close it. Everything below is in the **Terminal** menu.
 | ⌘H, ⇧⌘. | Show/hide hidden files, everywhere |
 | F2 | Rename inline (Esc cancels) |
 | F3 | Edit selected files with `$EDITOR` in the terminal pane |
-| ⇧F3, ⌥⌘Y | View the selected files in [View](../viewer/) (archive entries and remote files too) |
+| ⇧F3, ⌥⌘Y | View the selected files in View (archive entries and remote files too) |
 | F4, ⌃\` | Toggle the embedded terminal |
 | ⌘T, ⇧⌘W, ⇧⌘] / ⇧⌘[ | New terminal tab, close it, next / previous tab |
 | ⇧⌘A | Ask Claude about the selection (in the terminal pane) |
@@ -360,3 +361,10 @@ can rebind them. F-keys need macOS's *"Use F1, F2, etc. keys as standard functio
 - **Navigation** keeps logical paths, like a shell. `/tmp` stays `/tmp`; it isn't
   rewritten to `/private/tmp`.
 - **No `.DS_Store` files are ever written.**
+
+## License
+
+Files is free software under the GNU General Public License, version 3 or
+later; see [LICENSE](LICENSE). It uses
+[SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (MIT) for the terminal
+pane.

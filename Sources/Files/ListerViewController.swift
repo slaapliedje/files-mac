@@ -421,7 +421,7 @@ final class ListerViewController: NSViewController, NSTableViewDataSource, NSTab
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.mmga.View") else {
             let alert = NSAlert()
             alert.messageText = "View isn't installed"
-            alert.informativeText = "Run viewer/scripts/install.sh to install it."
+            alert.informativeText = "View is a separate viewer app. Install it to use the View button."
             alert.runModal()
             return
         }
