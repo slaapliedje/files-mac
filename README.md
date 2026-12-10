@@ -82,7 +82,8 @@ The first matching filetype wins. Each can set:
 
 The context menu also has **Open With** (every app that can open the
 selection), **Quick Look** and **View**, which opens the files in
-View, a separate MultiView-style viewer app that goes with Files. The View button (⇧F3, ⌥⌘Y) does the same, and
+[View](https://github.com/slaapliedje/view-mac), a separate MultiView-style
+viewer app that goes with Files. The View button (⇧F3, ⌥⌘Y) does the same, and
 right-clicking it shows Properties. To make View what double-click does for a
 kind of file, give its filetype `open = "View"`.
 
